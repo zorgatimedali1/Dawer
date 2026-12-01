@@ -3,6 +3,8 @@
 #
 # Manual run:   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-d1.ps1
 # Scheduled by: "CampaignFlow D1 Backup" (daily 03:00, registered by schtasks).
+#               The task runs scripts\backup-d1-hidden.vbs so a backup that fires
+#               at logon (missed 03:00) never opens a console window.
 param(
   [int]$Keep = 14
 )
@@ -42,7 +44,11 @@ try {
 
   $sizeKb = [Math]::Round((Get-Item -LiteralPath $gzFile).Length / 1kb, 1)
   $count = (Get-ChildItem -LiteralPath $backupDir -Filter 'campaignflow-*.sql.gz').Count
+  Add-Content -LiteralPath (Join-Path $backupDir 'last-run.log') -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ok $gzFile ($sizeKb KB, $count dumps kept)"
   Write-Output "D1 backup ok: $gzFile ($sizeKb KB, $count dumps kept)"
+} catch {
+  Add-Content -LiteralPath (Join-Path $backupDir 'last-run.log') -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') FAILED $($_.Exception.Message)"
+  throw
 } finally {
   Pop-Location
 }
