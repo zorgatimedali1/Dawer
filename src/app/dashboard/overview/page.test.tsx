@@ -63,6 +63,14 @@ describe('overview plan features', () => {
     expect(screen.getByText('• Accès complet à la roue')).toBeInTheDocument();
     expect(screen.getByText('• 200 clients')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: "Ouvrir l'analytique" })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Configurer ma roue' })).toHaveAttribute(
+      'href',
+      '/dashboard/wheel',
+    );
+    expect(screen.getByRole('link', { name: 'Réglages fidélisation' })).toHaveAttribute(
+      'href',
+      '/dashboard/retention?tab=settings',
+    );
     expect(screen.queryByText('Total customers')).toBeNull();
     expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/api/analytics'))).toBe(false);
     // The shell owns the single /api/billing read; the page must not repeat it.

@@ -349,6 +349,8 @@ export const overview: D<typeof frDict.overview> = {
   eyebrowPerformance: 'Performance snapshot',
   title: 'Overview',
   description: 'A live read on your campaigns, audience and reward performance.',
+  wheelSetup: 'Configure my wheel',
+  retentionSettings: 'Retention settings',
   openAnalytics: 'Open analytics',
   statCustomers: 'Total customers',
   statParticipants: 'Campaign participants',

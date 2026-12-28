@@ -5,7 +5,9 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Award,
+  HeartHandshake,
   Megaphone,
+  Settings2,
   Sparkles,
   Ticket,
   TrendingUp,
@@ -264,14 +266,28 @@ export default function OverviewPage() {
         title={t.overview.title}
         description={t.overview.description}
         actions={
-          hasAnalytics ? (
+          <>
             <Button asChild variant="outline" size="sm">
-              <Link to="/dashboard/analytics">
-                {t.overview.openAnalytics}
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              <Link to="/dashboard/wheel">
+                <Settings2 className="h-3.5 w-3.5" aria-hidden />
+                {t.overview.wheelSetup}
               </Link>
             </Button>
-          ) : null
+            <Button asChild variant="outline" size="sm">
+              <Link to="/dashboard/retention?tab=settings">
+                <HeartHandshake className="h-3.5 w-3.5" aria-hidden />
+                {t.overview.retentionSettings}
+              </Link>
+            </Button>
+            {hasAnalytics ? (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/dashboard/analytics">
+                  {t.overview.openAnalytics}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </Button>
+            ) : null}
+          </>
         }
       />
 

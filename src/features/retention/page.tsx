@@ -34,6 +34,14 @@ import type {
 
 const ID_PREFIX = 'retention-tab';
 
+function initialTabFromUrl(): RetentionTab {
+  if (typeof window === 'undefined') return 'queue';
+  const requested = new URLSearchParams(window.location.search).get('tab');
+  return requested === 'queue' || requested === 'clients' || requested === 'settings'
+    ? requested
+    : 'queue';
+}
+
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
 }
@@ -89,7 +97,7 @@ export default function RetentionPage() {
   const [kpiLoading, setKpiLoading] = useState(true);
   const [kpiError, setKpiError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<RetentionTab>('queue');
+  const [tab, setTab] = useState<RetentionTab>(initialTabFromUrl);
   const [templateDrafts, setTemplateDrafts] = useState<Partial<Record<TemplateLocale, string>>>({});
 
   const bootSeq = useRef(0);

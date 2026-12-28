@@ -346,6 +346,8 @@ export const overview = {
   eyebrowPerformance: 'Aperçu des performances',
   title: 'Vue d’ensemble',
   description: 'Un aperçu en direct de vos campagnes, de votre audience et de la performance de vos récompenses.',
+  wheelSetup: 'Configurer ma roue',
+  retentionSettings: 'Réglages fidélisation',
   openAnalytics: 'Ouvrir l’analytique',
   statCustomers: 'Clients au total',
   statParticipants: 'Participants aux campagnes',

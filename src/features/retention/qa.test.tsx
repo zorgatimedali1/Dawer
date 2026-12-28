@@ -480,6 +480,21 @@ describe('retention UI QA: opt-out and settings', () => {
     expect(await screen.findByText('Réglages enregistrés')).toBeInTheDocument();
   });
 
+  it('opens the settings tab directly when linked with ?tab=settings', async () => {
+    installFetch();
+    window.history.replaceState({}, '', '/dashboard/retention?tab=settings');
+    try {
+      renderPage();
+      expect(await screen.findByRole('heading', { name: 'Réglages généraux' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Services & réglages/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
   it('renders owner-only settings as read-only for staff', async () => {
     installFetch({
       bootstrap: { ...BASE_BOOTSTRAP, permissions: { canManage: false } },
