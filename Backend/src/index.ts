@@ -27,6 +27,7 @@ import { handleSettingsRoute } from './routes/settings';
 import { handleWhatsAppRoute } from './routes/whatsapp';
 import { handleWhatsAppWebRoute } from './routes/whatsapp-web';
 import { handleSmsRoute } from './routes/sms';
+import { handleRetentionRoute } from './features/retention';
 import { handleWebhookRoute } from './routes/webhooks';
 import type { Env } from './types';
 
@@ -236,6 +237,9 @@ app.use('/api/agent', createRateLimitMiddleware(env.AUTH_RATE_LIMITER, { ipOnly:
 app.use('/api/agent', createWorkerRoute(handleAgentIdentityRoute, env));
 // Parallel SMS marketing feature (SMS-Gate 3rd-party API).
 app.use('/api/sms', createWorkerRoute(handleSmsRoute, env));
+// Modular retention feature: authenticated inside the handler, tenant derived
+// from the caller's primary business. No public cache.
+app.use('/api/retention', createWorkerRoute(handleRetentionRoute, env));
 app.use('/api/email', createWorkerRoute(handleEmailRoute, env));
 app.use('/api/public', createWorkerRoute(handlePublicCampaignRoute, env, { cacheTtlSeconds: 30 }));
 

@@ -40,6 +40,10 @@ export function Modal({
   'aria-describedby': ariaDescribedBy,
 }: ModalProps) {
   const panelRef = React.useRef<HTMLDivElement>(null);
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const [mounted, setMounted] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
   const generatedTitleId = React.useId();
@@ -68,20 +72,26 @@ export function Modal({
   React.useEffect(() => {
     if (!open) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current();
     };
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const focusTarget = panelRef.current?.querySelector<HTMLElement>(
-      '[data-autofocus], button:not([disabled]), [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
+    // Focus only when the dialog opens. Re-running on every parent render
+    // (e.g. each keystroke while typing inside the dialog) would steal focus
+    // back to the first control.
+    const panel = panelRef.current;
+    const focusTarget =
+      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
+      panel?.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
     focusTarget?.focus();
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!mounted || (!open && !closing)) return null;
 

@@ -41,6 +41,7 @@ export const nav: D<typeof frDict.nav> = {
   sms: 'SMS',
   emailMarketing: 'Email marketing',
   myCustomers: 'My customers',
+  retention: 'Retention',
   coupons: 'Coupons',
   settings: 'Settings',
   billing: 'Billing',

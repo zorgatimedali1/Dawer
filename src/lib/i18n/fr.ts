@@ -37,6 +37,7 @@ export const nav = {
   sms: 'SMS',
   emailMarketing: 'Marketing e-mail',
   myCustomers: 'Mes clients',
+  retention: 'Fidélisation',
   coupons: 'Coupons',
   settings: 'Paramètres',
   billing: 'Facturation',

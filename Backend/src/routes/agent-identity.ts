@@ -30,7 +30,7 @@ export async function handleAgentIdentityRoute(request: Request, env: Env): Prom
   const url = new URL(request.url);
 
   if (url.pathname === '/api/agent/identity' && request.method === 'POST') {
-    let body: { type?: unknown } | null = null;
+    let body: { type?: unknown };
     try {
       body = JSON.parse(await request.text()) as { type?: unknown };
     } catch {

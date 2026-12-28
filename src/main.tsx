@@ -60,6 +60,7 @@ const SettingsPage = lazyWithRecovery(() => import('./app/dashboard/settings/pag
 const WheelPage = lazyWithRecovery(() => import('./app/dashboard/wheel/page'));
 const WhatsappPage = lazyWithRecovery(() => import('./app/dashboard/whatsapp/page'));
 const SmsPage = lazyWithRecovery(() => import('./app/dashboard/sms/page'));
+const RetentionPage = lazyWithRecovery(() => import('./features/retention/page'));
 
 function App() {
   return (
@@ -116,6 +117,7 @@ function App() {
               <Route path="wheel" element={<WheelPage />} />
               <Route path="whatsapp" element={<WhatsappPage />} />
               <Route path="sms" element={<SmsPage />} />
+              <Route path="retention" element={<RetentionPage />} />
               <Route path="whatsapp-web" element={<Navigate to="/dashboard/whatsapp?tab=web" replace />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
