@@ -67,7 +67,7 @@ const BASE_BOOTSTRAP: BootstrapData = {
       updatedAt: '2026-01-01T00:00:00.000Z',
     },
   ],
-  capabilities: { manualWhatsApp: true, automated: false },
+  capabilities: { manualWhatsApp: true, automated: true },
   permissions: { canManage: true },
   today: '2026-12-27',
 };
@@ -469,11 +469,18 @@ describe('retention UI QA: opt-out and settings', () => {
     expect(enabledCheckbox).toBeChecked();
     await user.click(enabledCheckbox);
     expect(enabledCheckbox).not.toBeChecked();
+    const automationCheckbox = screen.getByRole('checkbox', {
+      name: /Envoi automatique WhatsApp/,
+    });
+    expect(automationCheckbox).not.toBeChecked();
+    await user.click(automationCheckbox);
+    expect(automationCheckbox).toBeChecked();
     await user.click(screen.getByRole('button', { name: /Enregistrer les réglages/ }));
 
     await waitFor(() => expect(scenario.settingsUpdate).toBeDefined());
     expect(scenario.settingsUpdate).toMatchObject({
       enabled: false,
+      automationEnabled: true,
       cooldownDays: 10,
       timezone: 'Africa/Tunis',
     });
@@ -508,6 +515,7 @@ describe('retention UI QA: opt-out and settings', () => {
     ).toBeDisabled();
     expect(screen.getByLabelText(/Fuseau horaire/)).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /Activer la fidélisation/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /Envoi automatique WhatsApp/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Enregistrer les réglages/ })).toBeDisabled();
   });
 });

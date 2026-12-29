@@ -64,11 +64,19 @@ export const retentionApi = {
     ).then(() => undefined);
   },
 
-  updateTemplate(locale: TemplateLocale, body: string): Promise<RetentionTemplate> {
+  updateTemplate(
+    locale: TemplateLocale,
+    body: string,
+    provider?: {
+      providerTemplateName?: string | null;
+      providerTemplateLocale?: string | null;
+      providerVariables?: string[] | null;
+    },
+  ): Promise<RetentionTemplate> {
     return apiRequest<{ success?: boolean; template: RetentionTemplate }>(
       'PUT',
       `${BASE}/templates/winback/manual_whatsapp/${encodeURIComponent(locale)}`,
-      { body },
+      { body, ...(provider ?? {}) },
     ).then((res) => res.template);
   },
 

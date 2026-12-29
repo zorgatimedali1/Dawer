@@ -33,7 +33,7 @@ export async function handleBootstrap(env: Env, context: TenantContext): Promise
     templates: (templatesResult.results ?? []).map(serializeTemplate),
     capabilities: {
       manualWhatsApp: true,
-      automated: false,
+      automated: true,
     },
     permissions: {
       canManage: context.isOwner,

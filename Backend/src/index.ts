@@ -28,6 +28,7 @@ import { handleWhatsAppRoute } from './routes/whatsapp';
 import { handleWhatsAppWebRoute } from './routes/whatsapp-web';
 import { handleSmsRoute } from './routes/sms';
 import { handleRetentionRoute } from './features/retention';
+import { runRetentionAutomation } from './features/retention/automation/dispatcher';
 import { handleWebhookRoute } from './routes/webhooks';
 import type { Env } from './types';
 
@@ -296,6 +297,19 @@ export async function scheduled(
     }
   } catch (error) {
     console.error('Reconcile run failed.', error);
+  }
+
+  // Automated retention dispatcher runs isolated: a tenant/pacing/provider
+  // failure must never prevent reconciliation or crash the cron tick.
+  try {
+    await runRetentionAutomation(scheduledEnv);
+    try {
+      await scheduledEnv.TOKENS.put('health:last_retention', new Date().toISOString(), heartbeat);
+    } catch (error) {
+      console.error('Retention automation heartbeat failed.', error);
+    }
+  } catch (error) {
+    console.error('Retention automation run failed.', error);
   }
 }
 

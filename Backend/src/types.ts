@@ -32,6 +32,9 @@ export type Env = Cloudflare.Env & {
   CAMPAIGN_ASSETS: R2Bucket;
   WHATSAPP_WEBHOOK_VERIFY_TOKEN?: string;
   META_APP_SECRET?: string;
+  /** Fallback approved Meta template name for automated retention reminders
+   *  when a tenant has not configured provider template metadata. */
+  RETENTION_WHATSAPP_TEMPLATE_NAME?: string;
   /** HMAC key for server-set identities (signed spin visitor cookie). */
   COOKIE_SIGNING_KEY?: string;
   /** When set (secret), /health requires the matching `x-health-token` header

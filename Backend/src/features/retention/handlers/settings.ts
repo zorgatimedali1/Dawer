@@ -64,13 +64,6 @@ export async function handleSettingsPut(
   const body = await readJsonBody(request);
   const input = parseWithSchema(settingsPatchSchema, body);
 
-  if (input.automationEnabled === true) {
-    throw new ApiError(400, 'Automation is not available in Phase 1.', {
-      field: 'automationEnabled',
-    });
-  }
-
-
   const hasField = Object.values(input).some((value) => value !== undefined);
   if (!hasField) {
     throw new ApiError(400, 'Provide at least one setting to update.');
@@ -133,8 +126,9 @@ export async function handleSettingsPut(
     updates.push('booking_url = ?');
     params.push(input.bookingUrl);
   }
-  if (input.automationEnabled === false) {
-    updates.push('automation_enabled = 0');
+  if (input.automationEnabled !== undefined) {
+    updates.push('automation_enabled = ?');
+    params.push(input.automationEnabled ? 1 : 0);
   }
 
   updates.push('updated_by_user_id = ?', 'updated_at = ?');

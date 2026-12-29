@@ -61,6 +61,7 @@ export async function handleKpis(
   const [
     revenueRow,
     cohortRow,
+    deliveredRow,
     dueThisWeekRow,
     overdueRow,
     manualAwaitingRow,
@@ -93,6 +94,18 @@ export async function handleKpis(
     )
       .bind(businessId, fromIso, toExclusiveIso)
       .first<CohortRow>(),
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT cycle_id) AS total
+       FROM retention_logs
+       WHERE business_id = ?
+         AND kind = 'reminder'
+         AND status = 'delivered'
+         AND delivered_at IS NOT NULL
+         AND delivered_at >= ?
+         AND delivered_at < ?`,
+    )
+      .bind(businessId, fromIso, toExclusiveIso)
+      .first<{ total: number | null }>(),
     env.DB.prepare(
       `SELECT COUNT(*) AS total
        FROM retention_cycles
@@ -152,7 +165,7 @@ export async function handleKpis(
       dueThisWeek: Number(dueThisWeekRow?.total ?? 0),
       overdue: Number(overdueRow?.total ?? 0),
       contacted,
-      delivered: 0,
+      delivered: Number(deliveredRow?.total ?? 0),
       failed: Number(cohortRow?.failed ?? 0),
       manualAwaitingConfirmation: Number(manualAwaitingRow?.total ?? 0),
     },

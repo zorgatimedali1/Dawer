@@ -83,6 +83,7 @@ export function SettingsSection({
   const initial = useMemo(
     () => ({
       enabled: settings.enabled,
+      automationEnabled: settings.automationEnabled,
       timezone: settings.timezone,
       defaultLocale: settings.defaultLocale,
       fallbackLocale: settings.fallbackLocale,
@@ -98,6 +99,7 @@ export function SettingsSection({
   );
 
   const [enabled, setEnabled] = useState(initial.enabled);
+  const [automationEnabled, setAutomationEnabled] = useState(initial.automationEnabled);
   const [timezone, setTimezone] = useState(initial.timezone);
   const [defaultLocale, setDefaultLocale] = useState<TemplateLocale>(initial.defaultLocale);
   const [fallbackLocale, setFallbackLocale] = useState<TemplateLocale>(initial.fallbackLocale);
@@ -117,6 +119,7 @@ export function SettingsSection({
 
   const dirty =
     enabled !== initial.enabled ||
+    automationEnabled !== initial.automationEnabled ||
     timezone !== initial.timezone ||
     defaultLocale !== initial.defaultLocale ||
     fallbackLocale !== initial.fallbackLocale ||
@@ -140,6 +143,7 @@ export function SettingsSection({
 
   const handleReset = () => {
     setEnabled(initial.enabled);
+    setAutomationEnabled(initial.automationEnabled);
     setTimezone(initial.timezone);
     setDefaultLocale(initial.defaultLocale);
     setFallbackLocale(initial.fallbackLocale);
@@ -211,6 +215,7 @@ export function SettingsSection({
 
     const patch: SettingsUpdate = {
       enabled,
+      automationEnabled,
       timezone: trimmedTimezone,
       defaultLocale,
       fallbackLocale,
@@ -287,6 +292,31 @@ export function SettingsSection({
               </span>
               <span className="mt-0.5 block text-[12.5px] leading-relaxed text-ink-muted">
                 {copy.settings.general.enabledHint}
+              </span>
+            </span>
+          </label>
+
+          <label
+            htmlFor={`${baseId}-automation`}
+            className="flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-surface-2/40 px-3.5 py-3"
+          >
+            <input
+              id={`${baseId}-automation`}
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-primary-600"
+              checked={automationEnabled}
+              disabled={disabled}
+              onChange={(event) => {
+                setAutomationEnabled(event.target.checked);
+                setFormError(null);
+              }}
+            />
+            <span className="min-w-0">
+              <span className="block text-[13.5px] font-medium text-ink">
+                {copy.settings.general.automationLabel}
+              </span>
+              <span className="mt-0.5 block text-[12.5px] leading-relaxed text-ink-muted">
+                {copy.settings.general.automationHint}
               </span>
             </span>
           </label>

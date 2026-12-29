@@ -68,6 +68,18 @@ const GC_RULES: Array<{ table: string; ageMs: number; sql: string }> = [
     ageMs: 180 * DAY_MS,
     sql: 'DELETE FROM site_visits WHERE rowid IN (SELECT rowid FROM site_visits WHERE created_at < ? LIMIT ?)',
   },
+  {
+    table: 'retention_logs',
+    ageMs: 180 * DAY_MS,
+    // Only terminal logs are purged; active retry/lease rows are never swept.
+    sql: `DELETE FROM retention_logs WHERE rowid IN (
+            SELECT rowid FROM retention_logs
+            WHERE updated_at < ?
+              AND status IN ('accepted', 'delivered', 'manual_confirmed', 'failed',
+                             'ambiguous', 'suppressed')
+            LIMIT ?
+          )`,
+  },
 ];
 
 /**

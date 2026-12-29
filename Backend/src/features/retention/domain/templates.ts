@@ -28,6 +28,45 @@ export const KNOWN_PLACEHOLDERS = [
   'due_date',
 ] as const;
 
+/** Default ordered body variables for automated WhatsApp provider templates. */
+export const DEFAULT_PROVIDER_VARIABLES: readonly string[] = KNOWN_PLACEHOLDERS;
+
+/** Retention locales mapped to Meta template language codes. */
+export const PROVIDER_LOCALE_BY_LOCALE: Record<Locale, string> = {
+  fr: 'fr',
+  en: 'en',
+  'ar-TN': 'ar',
+};
+
+export function providerLocaleFor(locale: Locale): string {
+  return PROVIDER_LOCALE_BY_LOCALE[locale] ?? 'fr';
+}
+
+/**
+ * Parses the JSON-encoded `provider_variables` column into an ordered list of
+ * placeholder names. Returns null when unset or malformed so callers can fall
+ * back to DEFAULT_PROVIDER_VARIABLES.
+ */
+export function parseProviderVariables(raw: unknown): string[] | null {
+  if (raw === null || raw === undefined) return null;
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed)) return null;
+  const names = parsed
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return names.length > 0 ? names : null;
+}
+
 export type TemplateVariables = {
   client_name: string;
   service_name: string;

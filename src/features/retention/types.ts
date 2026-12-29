@@ -9,7 +9,7 @@ export interface RetentionSettings {
   fallbackLocale: TemplateLocale;
   windowStartMinute: number;
   windowEndMinute: number;
-  automationEnabled: false;
+  automationEnabled: boolean;
   cooldownDays: number;
   postVisitQuietDays: number;
   attributionWindowDays: number;
@@ -39,6 +39,9 @@ export interface RetentionTemplate {
   variantKey: string;
   body: string;
   subject: string | null;
+  providerTemplateName?: string | null;
+  providerTemplateLocale?: string | null;
+  providerVariables?: string[] | null;
   active: boolean;
   version: number;
   updatedAt: string;
@@ -264,6 +267,7 @@ export interface SettingsUpdate {
   overdueGraceDays?: number;
   bookingUrl?: string | null;
   enabled?: boolean;
+  automationEnabled?: boolean;
 }
 
 export interface ServiceInput {

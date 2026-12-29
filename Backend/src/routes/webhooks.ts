@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { errorResponse, jsonResponse } from '../lib/http';
 import { addSuppression } from '../lib/email';
+import { writeAuditLog } from '../lib/tenant';
+import { normalizeRetentionPhone } from '../features/retention/domain/phone';
+import type { CustomerRow } from '../features/retention/data/types';
 import type { Env } from '../types';
 
 const BASE_PATH = '/api/webhooks/whatsapp';
@@ -77,7 +80,7 @@ type StatusEvent = {
   errors?: Array<{ code?: number; message?: string }>;
 };
 
-type NormalizedStatus = { wamid: string; status: string; rank: number };
+type NormalizedStatus = { wamid: string; status: string; rank: number; errorCode?: string };
 
 function chunk<T>(items: T[], size: number): T[][] {
   const parts: T[][] = [];
@@ -102,7 +105,19 @@ function flattenStatuses(payload: WebhookPayload): NormalizedStatus[] {
         const rank = STATUS_RANK[normalized];
         if (!wamid || !rank) continue;
         const existing = byWamid.get(wamid);
-        if (!existing || rank > existing.rank) byWamid.set(wamid, { wamid, status: normalized, rank });
+        if (!existing || rank > existing.rank) {
+          const firstError = Array.isArray(event.errors) ? event.errors[0] : undefined;
+          const errorCode =
+            firstError?.code !== undefined
+              ? String(firstError.code)
+              : firstError?.message?.trim() || undefined;
+          byWamid.set(wamid, {
+            wamid,
+            status: normalized,
+            rank,
+            ...(errorCode ? { errorCode } : {}),
+          });
+        }
       }
     }
   }
@@ -194,6 +209,301 @@ async function rollupDeliveryCounts(env: Env, campaignIds: Set<string>): Promise
   for (const part of chunk(statements, WRITE_CHUNK_SIZE)) await env.DB.batch(part);
 }
 
+type RetentionStatusRow = { id: string; status: string };
+
+/**
+ * Mirrors Meta delivery receipts onto automated retention reminder logs.
+ * Monotonic: accepted < delivered < failed, failed is terminal, and a stale
+ * event can never downgrade a newer receipt.
+ */
+async function recordRetentionStatuses(env: Env, events: NormalizedStatus[]): Promise<void> {
+  if (events.length === 0) return;
+  const now = new Date().toISOString();
+  const rowsByWamid = new Map<string, RetentionStatusRow[]>();
+
+  for (const ids of chunk(events.map((event) => event.wamid), IN_CHUNK_SIZE)) {
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = await env.DB.prepare(
+      `SELECT id, provider_message_id, status
+       FROM retention_logs
+       WHERE provider = 'meta' AND kind = 'reminder' AND provider_message_id IN (${placeholders})`,
+    )
+      .bind(...ids)
+      .all<{ id: string; provider_message_id: string; status: string }>();
+    for (const row of rows.results ?? []) {
+      const list = rowsByWamid.get(row.provider_message_id) ?? [];
+      list.push({ id: row.id, status: row.status });
+      rowsByWamid.set(row.provider_message_id, list);
+    }
+  }
+
+  const writes: D1PreparedStatement[] = [];
+  for (const event of events) {
+    const rows = rowsByWamid.get(event.wamid);
+    if (!rows || rows.length === 0) continue;
+
+    for (const row of rows) {
+      if (event.status === 'sent') {
+        if (row.status !== 'accepted') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE retention_logs
+             SET provider_status_at = ?, updated_at = ?
+             WHERE id = ? AND status = 'accepted'`,
+          ).bind(now, now, row.id),
+        );
+        continue;
+      }
+
+      if (event.status === 'delivered') {
+        if (row.status !== 'accepted') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE retention_logs
+             SET status = 'delivered', delivered_at = COALESCE(delivered_at, ?),
+                 provider_status_at = ?, updated_at = ?
+             WHERE id = ? AND status = 'accepted'`,
+          ).bind(now, now, now, row.id),
+        );
+        continue;
+      }
+
+      if (event.status === 'read') {
+        if (row.status !== 'accepted' && row.status !== 'delivered') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE retention_logs
+             SET status = 'delivered', delivered_at = COALESCE(delivered_at, ?),
+                 provider_status_at = ?, updated_at = ?
+             WHERE id = ? AND status IN ('accepted', 'delivered')`,
+          ).bind(now, now, now, row.id),
+        );
+        continue;
+      }
+
+      if (event.status === 'failed') {
+        if (row.status !== 'accepted' && row.status !== 'delivered') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE retention_logs
+             SET status = 'failed', failed_at = COALESCE(failed_at, ?),
+                 error_code = ?, error_class = 'provider_failed',
+                 provider_status_at = ?, updated_at = ?
+             WHERE id = ? AND status IN ('accepted', 'delivered')`,
+          ).bind(now, event.errorCode ?? 'webhook_failed', now, now, row.id),
+        );
+      }
+    }
+  }
+
+  for (const part of chunk(writes, WRITE_CHUNK_SIZE)) await env.DB.batch(part);
+}
+
+type InboundMessage = {
+  id?: string;
+  from?: string;
+  timestamp?: string;
+  type?: string;
+  text?: { body?: string };
+  button?: { text?: string };
+  interactive?: {
+    button_reply?: { title?: string };
+    list_reply?: { title?: string };
+  };
+};
+
+const OPT_OUT_KEYWORDS = new Set([
+  'STOP',
+  'STOPP',
+  'STOPALL',
+  'UNSUBSCRIBE',
+  'ARRET',
+  'ARRÊT',
+  'ARRETER',
+  'ARRÊTER',
+  'DESABONNER',
+  'DÉSABONNER',
+  'DESINSCRIRE',
+  'DÉSINSCRIRE',
+  'إيقاف',
+  'ايقاف',
+  'إلغاء',
+  'الغاء',
+]);
+
+function inboundText(message: InboundMessage): string {
+  const candidates = [
+    message.text?.body,
+    message.button?.text,
+    message.interactive?.button_reply?.title,
+    message.interactive?.list_reply?.title,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) return candidate.trim();
+  }
+  return '';
+}
+
+function isOptOutKeyword(text: string): boolean {
+  const normalized = text
+    .trim()
+    .toUpperCase()
+    .replace(/[.!?…]+$/g, '')
+    .trim();
+  return OPT_OUT_KEYWORDS.has(normalized);
+}
+
+function normalizeInboundPhone(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const strict = normalizeRetentionPhone(trimmed);
+  if (strict) return strict;
+  let digits = trimmed.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.length < 8 || digits.length > 15) return null;
+  return `+${digits}`;
+}
+
+function collectInboundMessages(payload: WebhookPayload): InboundMessage[] {
+  const messages: InboundMessage[] = [];
+  for (const entry of payload.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      for (const raw of change.value?.messages ?? []) {
+        if (raw && typeof raw === 'object') messages.push(raw as InboundMessage);
+      }
+    }
+  }
+  return messages;
+}
+
+/**
+ * Handles inbound WhatsApp opt-out replies (STOP / ARRÊT / UNSUBSCRIBE ...):
+ * records do-not-contact, revokes WhatsApp consent, cancels pending cycles,
+ * suppresses queued reminders and stores an idempotent inbound log row.
+ */
+async function recordRetentionInbound(env: Env, payload: WebhookPayload): Promise<void> {
+  const messages = collectInboundMessages(payload);
+  if (messages.length === 0) return;
+  const now = new Date().toISOString();
+
+  for (const message of messages) {
+    const text = inboundText(message);
+    if (!text || !isOptOutKeyword(text)) continue;
+    const phone = normalizeInboundPhone(message.from);
+    if (!phone) continue;
+
+    const customers = await env.DB.prepare(
+      `SELECT * FROM retention_customers WHERE phone_e164 = ? LIMIT 100`,
+    )
+      .bind(phone)
+      .all<CustomerRow>();
+
+    const messageId = typeof message.id === 'string' && message.id.trim() ? message.id.trim() : null;
+    const messageKey =
+      messageId ??
+      `${phone}:${message.timestamp ?? ''}:${text.slice(0, 80)}`;
+
+    for (const customer of customers.results ?? []) {
+      const businessId = customer.business_id;
+      const customerId = customer.id;
+      const idempotencyKey = `retention:inbound:${messageKey}:${businessId}:${customerId}`;
+
+      const alreadyProcessed = await env.DB.prepare(
+        `SELECT id FROM retention_logs WHERE idempotency_key = ? LIMIT 1`,
+      )
+        .bind(idempotencyKey)
+        .first<{ id: string }>();
+      if (alreadyProcessed) continue;
+
+      const cycle = await env.DB.prepare(
+        `SELECT id FROM retention_cycles
+         WHERE business_id = ? AND customer_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+        .bind(businessId, customerId)
+        .first<{ id: string }>();
+
+      const statements: D1PreparedStatement[] = [
+        env.DB.prepare(
+          `UPDATE retention_customers
+           SET do_not_contact_at = COALESCE(do_not_contact_at, ?),
+               do_not_contact_reason = COALESCE(do_not_contact_reason, ?),
+               updated_at = ?
+           WHERE id = ? AND business_id = ?`,
+        ).bind(now, 'whatsapp_inbound', now, customerId, businessId),
+        env.DB.prepare(
+          `INSERT INTO retention_customer_consents (
+             id, business_id, customer_id, channel, status, source, evidence_hash,
+             occurred_at, updated_at
+           ) VALUES (?, ?, ?, 'whatsapp', 'revoked', 'whatsapp_inbound', NULL, ?, ?)
+           ON CONFLICT(business_id, customer_id, channel) DO UPDATE SET
+             status = 'revoked',
+             source = excluded.source,
+             occurred_at = excluded.occurred_at,
+             updated_at = excluded.updated_at`,
+        ).bind(crypto.randomUUID(), businessId, customerId, now, now),
+        env.DB.prepare(
+          `UPDATE retention_cycles
+           SET status = 'cancelled', status_reason = 'opted_out', updated_at = ?
+           WHERE business_id = ? AND customer_id = ? AND status = 'pending'`,
+        ).bind(now, businessId, customerId),
+        env.DB.prepare(
+          `UPDATE retention_logs
+           SET status = 'suppressed', error_class = 'opted_out',
+               lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL,
+               updated_at = ?
+           WHERE business_id = ? AND customer_id = ? AND channel = 'whatsapp'
+             AND kind = 'reminder' AND status IN ('queued', 'retry_wait')`,
+        ).bind(now, businessId, customerId),
+      ];
+
+      if (cycle) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO retention_logs (
+               id, business_id, cycle_id, customer_id, channel, provider, kind,
+               locale, idempotency_key, status, attempt_count, provider_message_id,
+               provider_status_at, sent_at, delivered_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, 'whatsapp', 'meta', 'inbound', NULL, ?, 'delivered',
+                       1, ?, ?, ?, ?, ?, ?)`,
+          ).bind(
+            crypto.randomUUID(),
+            businessId,
+            cycle.id,
+            customerId,
+            idempotencyKey,
+            messageId,
+            now,
+            now,
+            now,
+            now,
+            now,
+          ),
+        );
+      }
+
+      const results = await env.DB.batch(statements);
+      const cancelledCycles = Number(results[2]?.meta?.changes ?? 0);
+
+      await writeAuditLog(env, {
+        businessId,
+        userId: null,
+        action: 'retention.customer.inbound_opt_out',
+        entityType: 'retention_customer',
+        entityId: customerId,
+        metadata: {
+          source: 'whatsapp_inbound',
+          messageId,
+          keyword: text,
+          cycleId: cycle?.id ?? null,
+          cancelledCycles,
+        },
+      });
+    }
+  }
+}
+
 async function handleEvents(request: Request, env: Env): Promise<Response> {
   const raw = await request.text();
 
@@ -222,8 +532,14 @@ async function handleEvents(request: Request, env: Env): Promise<Response> {
   }
 
   if (counts.statuses > 0) {
+    const events = flattenStatuses(payload);
     const campaignIds = await recordWebhookStatuses(env, payload);
     if (campaignIds.size > 0) await rollupDeliveryCounts(env, campaignIds);
+    await recordRetentionStatuses(env, events);
+  }
+
+  if (counts.messages > 0) {
+    await recordRetentionInbound(env, payload);
   }
 
   return jsonResponse({ success: true });

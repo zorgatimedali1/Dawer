@@ -187,6 +187,9 @@ export type SerializedTemplate = {
   variantKey: string;
   body: string;
   subject: string | null;
+  providerTemplateName: string | null;
+  providerTemplateLocale: string | null;
+  providerVariables: string[] | null;
   active: boolean;
   version: number;
   updatedAt: string;

@@ -454,6 +454,7 @@ export type TestEnv = {
   WHATSAPP_PHONE_ID?: string;
   WHATSAPP_WEBHOOK_VERIFY_TOKEN?: string;
   META_APP_SECRET?: string;
+  RETENTION_WHATSAPP_TEMPLATE_NAME?: string;
   EMAIL_PROVIDER?: string;
   MAILJET_API_KEY?: string;
   MAILJET_API_SECRET?: string;
@@ -492,6 +493,7 @@ export function createTestEnv(): TestEnv {
     WHATSAPP_PHONE_ID: '111222333444555',
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'webhook-verify.test',
     META_APP_SECRET: 'meta-app-secret.test',
+    RETENTION_WHATSAPP_TEMPLATE_NAME: 'retention_winback',
     MAILJET_API_KEY: 'mailjet_test_key',
     MAILJET_API_SECRET: 'mailjet_test_secret',
     EMAIL_PROVIDER: 'mailjet',

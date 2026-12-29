@@ -1,3 +1,4 @@
+import { parseProviderVariables } from '../domain/templates';
 import type {
   CycleRow,
   CustomerRow,
@@ -57,6 +58,9 @@ export function serializeTemplate(row: TemplateRow): SerializedTemplate {
     variantKey: row.variant_key,
     body: row.body,
     subject: row.subject,
+    providerTemplateName: row.provider_template_name ?? null,
+    providerTemplateLocale: row.provider_template_locale ?? null,
+    providerVariables: parseProviderVariables(row.provider_variables),
     active: Number(row.active) === 1,
     version: Number(row.version),
     updatedAt: row.updated_at,

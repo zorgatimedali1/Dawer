@@ -18,6 +18,9 @@ WHATSAPP_WEBHOOK_VERIFY_TOKEN=replace-with-webhook-verify-token
 # App Secret (Meta App Dashboard > Paramètres de base) validates X-Hub-Signature-256 on webhook POSTs.
 # Production: npx wrangler secret put META_APP_SECRET
 META_APP_SECRET=replace-with-meta-app-secret
+# Fallback approved Meta template name for automated retention reminders when a
+# tenant has not configured provider metadata on its template.
+# RETENTION_WHATSAPP_TEMPLATE_NAME=winback_reminder
 
 # Mailjet - https://mailjet.com (email broadcasts, 6,000/month & 200/day free tier)
 # API key pair (app.mailjet.com > Account Settings > SMTP and API > API Keys).

@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCheck, Plus, RotateCcw, Save } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Textarea } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ToastItem } from '@/components/ui/toast';
@@ -91,7 +91,35 @@ export function TemplateSection({
   const savedBody = savedTemplate?.body ?? '';
   const draft = drafts[templateLocale];
   const value = draft !== undefined ? draft : savedBody;
-  const dirty = draft !== undefined && draft !== savedBody;
+  const savedProviderName = savedTemplate?.providerTemplateName ?? '';
+  const savedProviderLocale = savedTemplate?.providerTemplateLocale ?? '';
+  const savedProviderVariables = savedTemplate?.providerVariables ?? [];
+  const [providerName, setProviderName] = useState(savedProviderName);
+  const [providerLocale, setProviderLocale] = useState(savedProviderLocale);
+  const [providerVariables, setProviderVariables] = useState(savedProviderVariables.join(', '));
+
+  useEffect(() => {
+    setProviderName(savedTemplate?.providerTemplateName ?? '');
+    setProviderLocale(savedTemplate?.providerTemplateLocale ?? '');
+    setProviderVariables((savedTemplate?.providerVariables ?? []).join(', '));
+  }, [
+    templateLocale,
+    savedTemplate?.id,
+    savedTemplate?.updatedAt,
+    savedTemplate?.providerTemplateName,
+    savedTemplate?.providerTemplateLocale,
+    savedTemplate?.providerVariables,
+  ]);
+
+  const parsedProviderVariables = providerVariables
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  const providerDirty =
+    providerName.trim() !== savedProviderName ||
+    providerLocale.trim() !== savedProviderLocale ||
+    parsedProviderVariables.join(',') !== savedProviderVariables.join(',');
+  const dirty = (draft !== undefined && draft !== savedBody) || providerDirty;
   const isRtl = templateLocale === 'ar-TN';
   const visiblePreview = preview && preview.locale === templateLocale ? preview.data : null;
   const warnings = visiblePreview && Array.isArray(visiblePreview.warnings) ? visiblePreview.warnings : [];
@@ -164,7 +192,11 @@ export function TemplateSection({
     setSaving(true);
     setSaveError(null);
     try {
-      const saved = await retentionApi.updateTemplate(templateLocale, value);
+      const saved = await retentionApi.updateTemplate(templateLocale, value, {
+        providerTemplateName: providerName.trim() || null,
+        providerTemplateLocale: providerLocale.trim() || null,
+        providerVariables: parsedProviderVariables.length > 0 ? parsedProviderVariables : null,
+      });
       onDraftChange(templateLocale, saved?.body ?? value);
       toast({
         title: interpolate(copy.settings.templates.saveSuccess, {
@@ -301,6 +333,82 @@ export function TemplateSection({
               </div>
             </div>
 
+            <div className="space-y-3 rounded-lg border border-line bg-surface-2/40 px-3.5 py-3">
+              <div>
+                <p className="text-[12.5px] font-medium text-ink">
+                  {copy.settings.templates.providerTitle}
+                </p>
+                <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-subtle">
+                  {copy.settings.templates.providerDescription}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`${textareaId}-provider-name`}
+                    className="block text-[12px] text-ink-subtle"
+                  >
+                    {copy.settings.templates.providerNameLabel}
+                  </label>
+                  <Input
+                    id={`${textareaId}-provider-name`}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={copy.settings.templates.providerNamePlaceholder}
+                    value={providerName}
+                    onChange={(event) => {
+                      setProviderName(event.target.value);
+                      setSaveError(null);
+                    }}
+                    disabled={saving || !canManage}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`${textareaId}-provider-locale`}
+                    className="block text-[12px] text-ink-subtle"
+                  >
+                    {copy.settings.templates.providerLocaleLabel}
+                  </label>
+                  <Input
+                    id={`${textareaId}-provider-locale`}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={copy.settings.templates.providerLocalePlaceholder}
+                    value={providerLocale}
+                    onChange={(event) => {
+                      setProviderLocale(event.target.value);
+                      setSaveError(null);
+                    }}
+                    disabled={saving || !canManage}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`${textareaId}-provider-variables`}
+                  className="block text-[12px] text-ink-subtle"
+                >
+                  {copy.settings.templates.providerVariablesLabel}
+                </label>
+                <Input
+                  id={`${textareaId}-provider-variables`}
+                  type="text"
+                  autoComplete="off"
+                  placeholder="client_name, service_name, business_name, due_date"
+                  value={providerVariables}
+                  onChange={(event) => {
+                    setProviderVariables(event.target.value);
+                    setSaveError(null);
+                  }}
+                  disabled={saving || !canManage}
+                />
+                <p className="text-[11.5px] leading-relaxed text-ink-subtle">
+                  {copy.settings.templates.providerVariablesHint}
+                </p>
+              </div>
+            </div>
+
             {saveError ? (
               <p
                 role="alert"
@@ -330,6 +438,9 @@ export function TemplateSection({
                 size="sm"
                 onClick={() => {
                   onDraftReset(templateLocale);
+                  setProviderName(savedProviderName);
+                  setProviderLocale(savedProviderLocale);
+                  setProviderVariables(savedProviderVariables.join(', '));
                   setSaveError(null);
                 }}
                 disabled={!dirty || saving}

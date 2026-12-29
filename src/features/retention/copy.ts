@@ -421,7 +421,7 @@ const fr = {
     templates: {
       title: 'Modèle de message WhatsApp',
       description:
-        'Rédigez le message de relance utilisé à l’ouverture de WhatsApp. Chaque langue possède son propre modèle.',
+        'Rédigez le message de relance utilisé manuellement dans WhatsApp ou comme base pour l’envoi automatique. Chaque langue possède son propre modèle.',
       localeLabel: 'Langue du modèle',
       editorLabel: 'Message ({locale})',
       editorAria: 'Texte du modèle de message',
@@ -455,16 +455,28 @@ const fr = {
       sampleCustomer: 'Amira',
       sampleService: 'Gel Nails',
       sampleBusiness: 'Votre commerce',
+      providerTitle: 'Modèle WhatsApp approuvé (envoi automatique)',
+      providerDescription:
+        'Facultatif : nom et langue du modèle approuvé par Meta, et ordre des variables. Sans nom de modèle, le modèle par défaut du serveur est utilisé.',
+      providerNameLabel: 'Nom du modèle Meta',
+      providerNamePlaceholder: 'ex. winback_reminder',
+      providerLocaleLabel: 'Langue Meta',
+      providerLocalePlaceholder: 'ex. fr',
+      providerVariablesLabel: 'Variables du modèle (noms séparés par des virgules)',
+      providerVariablesHint: 'Par défaut : client_name, service_name, business_name, due_date.',
     },
     general: {
       title: 'Réglages généraux',
       description:
-        'Fuseau horaire, langues, fenêtre d’envoi et délais de sécurité. Ces réglages préparent l’envoi automatique (Phase 2).',
+        'Fuseau horaire, langues, fenêtre d’envoi et délais de sécurité. Ces réglages s’appliquent aux relances manuelles et automatiques.',
       enabledLabel: 'Activer la fidélisation',
       enabledHint:
         'Si désactivée, l’enregistrement des visites et l’ouverture des relances manuelles sont bloqués. Les données existantes restent consultables.',
       automationNotice:
-        'L’envoi automatique n’est pas activé dans cette version. Les relances sont ouvertes manuellement dans WhatsApp ; la fenêtre horaire et les délais ci-dessous seront appliqués en Phase 2.',
+        'L’envoi automatique utilise WhatsApp pour contacter les clients dont la relance est due, uniquement pendant la fenêtre horaire, en respectant les jours de calme, le délai de refroidissement, les consentements et les oppositions. Vous pouvez le désactiver à tout moment.',
+      automationLabel: 'Envoi automatique WhatsApp',
+      automationHint:
+        'Quand cette option est active, les relances dues sont envoyées automatiquement par WhatsApp pendant la fenêtre autorisée.',
       timezoneLabel: 'Fuseau horaire',
       timezoneHint: 'Ex. Africa/Tunis, Europe/Paris, UTC.',
       timezoneInvalid: 'Fuseau horaire invalide.',
@@ -474,7 +486,8 @@ const fr = {
       windowLabel: 'Fenêtre d’envoi autorisée',
       windowStartLabel: 'Début',
       windowEndLabel: 'Fin',
-      windowHint: 'Les relances ne seront envoyées que dans cette plage horaire (Phase 2).',
+      windowHint:
+        'Les relances automatiques ne sont envoyées que dans cette plage horaire, dans le fuseau du commerce.',
       windowInvalid: 'L’heure de fin doit être postérieure à l’heure de début.',
       windowRequired: 'Renseignez une heure valide.',
       cooldownLabel: 'Délai de refroidissement (jours)',
@@ -929,7 +942,7 @@ const en: RetentionCopy = {
     templates: {
       title: 'WhatsApp message template',
       description:
-        'Write the follow-up message used when opening WhatsApp. Each language has its own template.',
+        'Write the follow-up message used manually in WhatsApp or as the basis for automated sending. Each language has its own template.',
       localeLabel: 'Template language',
       editorLabel: 'Message ({locale})',
       editorAria: 'Message template body',
@@ -962,16 +975,28 @@ const en: RetentionCopy = {
       sampleCustomer: 'Amira',
       sampleService: 'Gel Nails',
       sampleBusiness: 'Your business',
+      providerTitle: 'Approved WhatsApp template (automated sending)',
+      providerDescription:
+        'Optional: name and language of the Meta-approved template, and variable order. Without a template name, the server default template is used.',
+      providerNameLabel: 'Meta template name',
+      providerNamePlaceholder: 'e.g. winback_reminder',
+      providerLocaleLabel: 'Meta language',
+      providerLocalePlaceholder: 'e.g. fr',
+      providerVariablesLabel: 'Template variables (comma-separated names)',
+      providerVariablesHint: 'Default: client_name, service_name, business_name, due_date.',
     },
     general: {
       title: 'General settings',
       description:
-        'Timezone, languages, sending window, and safety delays. These settings prepare automated sending (Phase 2).',
+        'Timezone, languages, sending window, and safety delays. These settings apply to manual and automated follow-ups.',
       enabledLabel: 'Enable retention',
       enabledHint:
         'When disabled, logging visits and opening manual follow-ups are blocked. Existing data remains available.',
       automationNotice:
-        'Automated sending is not enabled in this version. Follow-ups are opened manually in WhatsApp; the sending window and delays below will apply in Phase 2.',
+        'Automated sending contacts due clients on WhatsApp only inside the sending window, respecting quiet days, cooldown, consent and opt-outs. You can turn it off at any time.',
+      automationLabel: 'Automated WhatsApp sending',
+      automationHint:
+        'When enabled, due follow-ups are sent automatically on WhatsApp during the allowed window.',
       timezoneLabel: 'Timezone',
       timezoneHint: 'e.g. Africa/Tunis, Europe/Paris, UTC.',
       timezoneInvalid: 'Invalid timezone.',
@@ -981,7 +1006,8 @@ const en: RetentionCopy = {
       windowLabel: 'Allowed sending window',
       windowStartLabel: 'Start',
       windowEndLabel: 'End',
-      windowHint: 'Follow-ups will only be sent within this time window (Phase 2).',
+      windowHint:
+        'Automated follow-ups are sent only within this time window in the business timezone.',
       windowInvalid: 'End time must be after start time.',
       windowRequired: 'Enter a valid time.',
       cooldownLabel: 'Cooldown period (days)',

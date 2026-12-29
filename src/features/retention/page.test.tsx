@@ -56,7 +56,7 @@ const BOOTSTRAP: BootstrapData = {
       updatedAt: '2026-01-01T00:00:00.000Z',
     },
   ],
-  capabilities: { manualWhatsApp: true, automated: false },
+  capabilities: { manualWhatsApp: true, automated: true },
   permissions: { canManage: true },
   today: '2026-12-27',
 };

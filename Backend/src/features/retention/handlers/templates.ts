@@ -23,7 +23,26 @@ const templateBodySchema = z
 const templatePutSchema = z.object({
   body: templateBodySchema,
   subject: z.string().max(200).nullable().optional(),
+  providerTemplateName: z.string().trim().max(256).nullable().optional(),
+  providerTemplateLocale: z.string().trim().max(32).nullable().optional(),
+  providerVariables: z
+    .array(z.enum(['client_name', 'service_name', 'business_name', 'due_date']))
+    .max(24)
+    .nullable()
+    .optional(),
 });
+
+function normalizeNullableText(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function serializeProviderVariables(value: string[] | null | undefined): string | null {
+  if (!value || value.length === 0) return null;
+  const names = value.map((item) => item.trim()).filter((item) => item.length > 0);
+  return names.length > 0 ? JSON.stringify(names) : null;
+}
 
 const previewSampleSchema = z.object({
   customerName: z.string().max(120).optional(),
@@ -88,22 +107,47 @@ export async function handleTemplatePut(
   if (existing) {
     templateId = existing.id;
     const nextSubject = input.subject === undefined ? existing.subject : input.subject;
+    const nextProviderName =
+      input.providerTemplateName === undefined
+        ? existing.provider_template_name
+        : normalizeNullableText(input.providerTemplateName);
+    const nextProviderLocale =
+      input.providerTemplateLocale === undefined
+        ? existing.provider_template_locale
+        : normalizeNullableText(input.providerTemplateLocale);
+    const nextProviderVariables =
+      input.providerVariables === undefined
+        ? existing.provider_variables
+        : serializeProviderVariables(input.providerVariables);
     await env.DB.prepare(
       `UPDATE retention_templates
-       SET body = ?, subject = ?, version = version + 1, updated_at = ?
+       SET body = ?, subject = ?, provider_template_name = ?, provider_template_locale = ?,
+           provider_variables = ?, version = version + 1, updated_at = ?
        WHERE id = ? AND business_id = ? AND active = 1`,
     )
-      .bind(input.body, nextSubject, now, existing.id, context.businessId)
+      .bind(
+        input.body,
+        nextSubject,
+        nextProviderName,
+        nextProviderLocale,
+        nextProviderVariables,
+        now,
+        existing.id,
+        context.businessId,
+      )
       .run();
   } else {
     templateId = crypto.randomUUID();
+    const providerName = normalizeNullableText(input.providerTemplateName);
+    const providerLocale = normalizeNullableText(input.providerTemplateLocale);
+    const providerVariables = serializeProviderVariables(input.providerVariables);
     try {
       await env.DB.prepare(
         `INSERT INTO retention_templates (
            id, business_id, key, channel, locale, variant_key, body, subject,
            provider_template_name, provider_template_locale, provider_variables,
            status, version, active, created_by_user_id, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, 'A', ?, ?, NULL, NULL, NULL, 'active', 1, 1, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, 'A', ?, ?, ?, ?, ?, 'active', 1, 1, ?, ?, ?)`,
       )
         .bind(
           templateId,
@@ -113,6 +157,9 @@ export async function handleTemplatePut(
           locale,
           input.body,
           input.subject ?? null,
+          providerName,
+          providerLocale,
+          providerVariables,
           context.user.id,
           now,
           now,
@@ -131,12 +178,34 @@ export async function handleTemplatePut(
         if (!raced) throw error;
         templateId = raced.id;
         const nextSubject = input.subject === undefined ? raced.subject : input.subject;
+        const nextProviderName =
+          input.providerTemplateName === undefined
+            ? raced.provider_template_name
+            : normalizeNullableText(input.providerTemplateName);
+        const nextProviderLocale =
+          input.providerTemplateLocale === undefined
+            ? raced.provider_template_locale
+            : normalizeNullableText(input.providerTemplateLocale);
+        const nextProviderVariables =
+          input.providerVariables === undefined
+            ? raced.provider_variables
+            : serializeProviderVariables(input.providerVariables);
         await env.DB.prepare(
           `UPDATE retention_templates
-           SET body = ?, subject = ?, version = version + 1, updated_at = ?
+           SET body = ?, subject = ?, provider_template_name = ?, provider_template_locale = ?,
+               provider_variables = ?, version = version + 1, updated_at = ?
            WHERE id = ? AND business_id = ? AND active = 1`,
         )
-          .bind(input.body, nextSubject, now, raced.id, context.businessId)
+          .bind(
+            input.body,
+            nextSubject,
+            nextProviderName,
+            nextProviderLocale,
+            nextProviderVariables,
+            now,
+            raced.id,
+            context.businessId,
+          )
           .run();
       } else {
         throw error;
@@ -163,6 +232,8 @@ export async function handleTemplatePut(
       locale: saved.locale,
       version: saved.version,
       bodyLength: input.body.length,
+      providerTemplateName: saved.provider_template_name,
+      providerTemplateLocale: saved.provider_template_locale,
     },
   });
 

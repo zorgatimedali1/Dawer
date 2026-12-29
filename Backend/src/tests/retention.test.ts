@@ -203,7 +203,7 @@ describe('retention routing, auth and provisioning', () => {
       bookingUrl: null,
     });
     expect(payload.today).toBe('2026-03-10');
-    expect(payload.capabilities).toEqual({ manualWhatsApp: true, automated: false });
+    expect(payload.capabilities).toEqual({ manualWhatsApp: true, automated: true });
     expect(payload.permissions).toEqual({ canManage: true });
     expect(payload.services).toEqual([]);
     expect(payload.templates).toHaveLength(3);
@@ -423,7 +423,18 @@ describe('retention settings', () => {
     expect((await api('/settings', 'PUT', { timezone: '+01:00' })).status).toBe(400);
     expect((await api('/settings', 'PUT', { timezone: 'Not/AZone' })).status).toBe(400);
     expect((await api('/settings', 'PUT', { timezone: 'UTC', windowStartMinute: 1300, windowEndMinute: 1200 })).status).toBe(400);
-    expect((await api('/settings', 'PUT', { automationEnabled: true })).status).toBe(400);
+    const automationOn = await api('/settings', 'PUT', { automationEnabled: true });
+    expect(automationOn.status).toBe(200);
+    expect((await readBody(automationOn)).settings.automationEnabled).toBe(true);
+    expect(
+      db.query<{ automation_enabled: number }>(
+        `SELECT automation_enabled FROM retention_settings WHERE business_id = ?`,
+        alice.businessId,
+      )[0].automation_enabled,
+    ).toBe(1);
+    const automationOff = await api('/settings', 'PUT', { automationEnabled: false });
+    expect(automationOff.status).toBe(200);
+    expect((await readBody(automationOff)).settings.automationEnabled).toBe(false);
     expect((await api('/settings', 'PUT', { bookingUrl: 'javascript:alert(1)' })).status).toBe(400);
     expect((await api('/settings', 'PUT', {})).status).toBe(400);
     expect((await api('/settings', 'PUT', { defaultLocale: 'de' })).status).toBe(400);
@@ -554,7 +565,37 @@ describe('retention templates and preview', () => {
     expect(secondUpdate.status).toBe(200);
     expect((await readBody(secondUpdate)).template.version).toBe(3);
 
+    const providerUpdate = await api('/templates/winback/manual_whatsapp/fr', 'PUT', {
+      body: 'Encore {{client_name}}',
+      providerTemplateName: 'winback_fr_meta',
+      providerTemplateLocale: 'fr_FR',
+      providerVariables: ['business_name', 'client_name'],
+    });
+    expect(providerUpdate.status).toBe(200);
+    expect((await readBody(providerUpdate)).template).toMatchObject({
+      version: 4,
+      providerTemplateName: 'winback_fr_meta',
+      providerTemplateLocale: 'fr_FR',
+      providerVariables: ['business_name', 'client_name'],
+    });
+
     expect((await api('/templates/winback/manual_whatsapp/fr', 'PUT', { body: '' })).status).toBe(400);
+    expect(
+      (
+        await api('/templates/winback/manual_whatsapp/fr', 'PUT', {
+          body: 'x',
+          providerVariables: [''],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await api('/templates/winback/manual_whatsapp/fr', 'PUT', {
+          body: 'x',
+          providerVariables: ['not_a_placeholder'],
+        })
+      ).status,
+    ).toBe(400);
     expect((await api('/templates/other/manual_whatsapp/fr', 'PUT', { body: 'x' })).status).toBe(400);
     expect((await api('/templates/winback/sms/fr', 'PUT', { body: 'x' })).status).toBe(400);
     expect((await api('/templates/winback/manual_whatsapp/de', 'PUT', { body: 'x' })).status).toBe(400);
