@@ -27,8 +27,6 @@ import { handleSettingsRoute } from './routes/settings';
 import { handleWhatsAppRoute } from './routes/whatsapp';
 import { handleWhatsAppWebRoute } from './routes/whatsapp-web';
 import { handleSmsRoute } from './routes/sms';
-import { handleRetentionRoute } from './features/retention';
-import { runRetentionAutomation } from './features/retention/automation/dispatcher';
 import { handleLoyaltyRoute } from './features/loyalty';
 import { runLoyaltyNotifications } from './features/loyalty/automation/outbox';
 import { reconcileLoyalty } from './features/loyalty/automation/reconcile';
@@ -250,9 +248,6 @@ app.use('/api/agent', createRateLimitMiddleware(env.AUTH_RATE_LIMITER, { ipOnly:
 app.use('/api/agent', createWorkerRoute(handleAgentIdentityRoute, env));
 // Parallel SMS marketing feature (SMS-Gate 3rd-party API).
 app.use('/api/sms', createWorkerRoute(handleSmsRoute, env));
-// Modular retention feature: authenticated inside the handler, tenant derived
-// from the caller's primary business. No public cache.
-app.use('/api/retention', createWorkerRoute(handleRetentionRoute, env));
 // Modular QR loyalty feature: authenticated inside the handler, tenant derived
 // from the caller's primary business. No public cache.
 app.use('/api/loyalty', createWorkerRoute(handleLoyaltyRoute, env));
@@ -304,14 +299,6 @@ export async function scheduled(
     reconcileAt = new Date().toISOString();
   } catch (error) {
     console.error('Reconcile run failed.', error);
-  }
-
-  // Automated retention dispatcher runs isolated: a tenant/pacing/provider
-  // failure must never prevent reconciliation or crash the cron tick.
-  try {
-    await runRetentionAutomation(scheduledEnv);
-  } catch (error) {
-    console.error('Retention automation run failed.', error);
   }
 
   // QR loyalty reconciler + WhatsApp outbox dispatcher run isolated: a loyalty

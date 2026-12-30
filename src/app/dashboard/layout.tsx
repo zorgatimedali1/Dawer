@@ -4,7 +4,6 @@ import {
   BarChart3,
   ChevronRight,
   CreditCard,
-  HeartHandshake,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -81,7 +80,6 @@ function DashboardChrome() {
       label: t.nav.audience,
       items: [
         { name: t.nav.myCustomers, href: '/dashboard/customers', icon: UserRound },
-        { name: t.nav.retention, href: '/dashboard/retention', icon: HeartHandshake },
         { name: t.nav.loyalty, href: '/dashboard/loyalty', icon: Stamp },
         { name: t.nav.coupons, href: '/dashboard/coupons', icon: Ticket },
       ],

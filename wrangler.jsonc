@@ -72,9 +72,6 @@
 		//   npx wrangler secret put META_APP_SECRET
 		// Webhook verify token (pasted into Meta App Dashboard > Webhooks):
 		//   npx wrangler secret put WHATSAPP_WEBHOOK_VERIFY_TOKEN
-		// Optional fallback approved Meta template for automated retention
-		// reminders (tenants can override it per template in the dashboard):
-		//   npx wrangler secret put RETENTION_WHATSAPP_TEMPLATE_NAME
 		// Cloudflare Turnstile (opt-in bot protection for the public spin page,
 		// M7). Widget created in the Cloudflare dashboard (Turnstile → widgets):
 		// "dawer.tn (Spin)", domains [dawer.tn, localhost, 127.0.0.1].

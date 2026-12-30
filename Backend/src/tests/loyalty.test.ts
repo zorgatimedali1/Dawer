@@ -8,7 +8,6 @@ import type { Env } from '../types';
 import { handleLoyaltyRoute } from '../features/loyalty';
 import { handleLoyaltyPublicRoute } from '../features/loyalty/handlers/public';
 import { handlePublicCampaignRoute } from '../routes/public';
-import { handleRetentionRoute } from '../features/retention';
 import { handleWebhookRoute } from '../routes/webhooks';
 import { runLoyaltyNotifications } from '../features/loyalty/automation/outbox';
 import { reconcileLoyalty } from '../features/loyalty/automation/reconcile';
@@ -40,15 +39,6 @@ async function api(
   token: string = alice.token,
 ): Promise<Response> {
   return handleLoyaltyRoute(jsonRequest(`/api/loyalty${path}`, method, payload, token), env);
-}
-
-async function retentionApi(
-  path: string,
-  method = 'GET',
-  payload?: unknown,
-  token: string = alice.token,
-): Promise<Response> {
-  return handleRetentionRoute(jsonRequest(`/api/retention${path}`, method, payload, token), env);
 }
 
 async function publicApi(
@@ -1408,31 +1398,22 @@ describe('loyalty templates and retention isolation', () => {
     expect((await api('/templates/preview', 'POST', {})).status).toBe(400);
   });
 
-  it('keeps retention and loyalty template lists isolated while sharing the same table', async () => {
+  it('keeps loyalty templates isolated from legacy winback rows in the same table', async () => {
     await api('/program');
-    await retentionApi('/bootstrap');
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO retention_templates (
+         id, business_id, key, channel, locale, variant_key, body, status, version,
+         active, created_at, updated_at
+       ) VALUES (?, ?, 'winback', 'manual_whatsapp', 'fr', 'A', ?, 'active', 1, 1, ?, ?)`,
+    )
+      .bind(crypto.randomUUID(), alice.businessId, 'Salut {{client_name}}', now, now)
+      .run();
 
     const loyaltyList = (await readBody(await api('/templates'))).templates as any[];
     expect(loyaltyList).toHaveLength(9);
     expect(loyaltyList.every((t) => t.key.startsWith('loyalty_'))).toBe(true);
-
-    const retentionList = (await readBody(await retentionApi('/templates'))).templates as any[];
-    expect(retentionList).toHaveLength(3);
-    expect(retentionList.every((t) => t.key === 'winback')).toBe(true);
-
-    const bootstrap = await readBody(await retentionApi('/bootstrap'));
-    expect(bootstrap.templates).toHaveLength(3);
-    expect(bootstrap.templates.every((t: any) => t.key === 'winback')).toBe(true);
-
-    // Retention PUT still rejects loyalty keys and still edits winback.
-    const winbackPut = await retentionApi('/templates/winback/manual_whatsapp/fr', 'PUT', {
-      body: 'Salut {{client_name}}',
-    });
-    expect(winbackPut.status).toBe(200);
-    const wrongPut = await retentionApi('/templates/loyalty_welcome/manual_whatsapp/fr', 'PUT', {
-      body: 'Nope',
-    });
-    expect(wrongPut.status).toBe(400);
 
     // Loyalty PUT cannot touch winback rows.
     expect((await api('/templates/winback/fr', 'PUT', { body: 'Nope' })).status).toBe(400);
@@ -1877,14 +1858,16 @@ describe('loyalty reconcile and retention integration', () => {
   it('records a retention visit and opens a win-back cycle when a service is linked', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(FIXED_NOW));
-    const serviceRes = await retentionApi('/services', 'POST', {
-      name: 'Coupe',
-      cycleDays: 21,
-      reminderLeadDays: 5,
-      defaultPriceMillimes: 50000,
-    });
-    expect(serviceRes.status).toBe(201);
-    const service = (await readBody(serviceRes)).service;
+    const serviceId = crypto.randomUUID();
+    db.prepare(
+      `INSERT INTO retention_services (
+         id, business_id, name, cycle_days, reminder_lead_days,
+         default_price_millimes, active, created_at, updated_at
+       ) VALUES (?, ?, 'Coupe', 21, 5, 50000, 1, ?, ?)`,
+    )
+      .bind(serviceId, alice.businessId, FIXED_NOW, FIXED_NOW)
+      .run();
+    const service = { id: serviceId };
 
     await api('/program');
     const program = await setProgram({

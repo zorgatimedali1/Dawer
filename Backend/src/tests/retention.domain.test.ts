@@ -14,7 +14,6 @@ import {
   renderTemplate,
   resolveTemplateForLocales,
 } from '../features/retention/domain/templates';
-import { computeBlocker, computeDueState } from '../features/retention/domain/cycles';
 import type { TemplateRow } from '../features/retention/data/types';
 
 describe('retention domain: phone normalization', () => {
@@ -179,38 +178,3 @@ describe('retention domain: templates', () => {
   });
 });
 
-describe('retention domain: cycle state and blockers', () => {
-  it('computes due state boundaries', () => {
-    expect(computeDueState('2026-03-09', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('upcoming');
-    expect(computeDueState('2026-03-10', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('due');
-    expect(computeDueState('2026-03-20', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('due');
-    expect(computeDueState('2026-03-21', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('overdue');
-    expect(computeDueState('2026-04-03', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('overdue');
-    expect(computeDueState('2026-04-04', '2026-03-10', '2026-03-20', '2026-04-03')).toBe('expired');
-  });
-
-  it('orders queue blockers', () => {
-    const base = {
-      status: 'pending',
-      doNotContact: false,
-      dueState: 'due' as const,
-      manualOpened: false,
-      manualConfirmed: false,
-      nextContactAfter: null,
-      nowMs: Date.parse('2026-03-10T10:00:00Z'),
-      today: '2026-03-10',
-      remindFromDate: '2026-03-05',
-    };
-    expect(computeBlocker({ ...base, doNotContact: true, dueState: 'expired' })).toBe('do_not_contact');
-    expect(computeBlocker({ ...base, dueState: 'expired', manualOpened: true })).toBe('expired');
-    expect(computeBlocker({ ...base, manualOpened: true, nextContactAfter: '2026-03-20T00:00:00Z' })).toBe(
-      'manual_awaiting_confirmation',
-    );
-    expect(computeBlocker({ ...base, nextContactAfter: '2026-03-20T00:00:00Z' })).toBe('cooldown');
-    expect(computeBlocker({ ...base, today: '2026-03-01', remindFromDate: '2026-03-05' })).toBe(
-      'not_due_yet',
-    );
-    expect(computeBlocker({ ...base, status: 'sent', doNotContact: true })).toBeNull();
-    expect(computeBlocker(base)).toBeNull();
-  });
-});

@@ -5,10 +5,10 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Award,
-  HeartHandshake,
   Megaphone,
   Settings2,
   Sparkles,
+  Stamp,
   Ticket,
   TrendingUp,
   UserRound,
@@ -274,9 +274,9 @@ export default function OverviewPage() {
               </Link>
             </Button>
             <Button asChild variant="outline" size="sm">
-              <Link to="/dashboard/retention?tab=settings">
-                <HeartHandshake className="h-3.5 w-3.5" aria-hidden />
-                {t.overview.retentionSettings}
+              <Link to="/dashboard/loyalty">
+                <Stamp className="h-3.5 w-3.5" aria-hidden />
+                {t.nav.loyalty}
               </Link>
             </Button>
             {hasAnalytics ? (

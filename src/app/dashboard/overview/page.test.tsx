@@ -67,10 +67,11 @@ describe('overview plan features', () => {
       'href',
       '/dashboard/wheel',
     );
-    expect(screen.getByRole('link', { name: 'Réglages fidélisation' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Carte de fidélité' })).toHaveAttribute(
       'href',
-      '/dashboard/retention?tab=settings',
+      '/dashboard/loyalty',
     );
+    expect(screen.queryByRole('link', { name: /fidélisation|retention/i })).toBeNull();
     expect(screen.queryByText('Total customers')).toBeNull();
     expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/api/analytics'))).toBe(false);
     // The shell owns the single /api/billing read; the page must not repeat it.
