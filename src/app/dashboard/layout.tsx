@@ -16,6 +16,7 @@ import {
   Send,
   Settings,
   Sparkles,
+  Stamp,
   Ticket,
   UserRound,
   Wand2,
@@ -81,6 +82,7 @@ function DashboardChrome() {
       items: [
         { name: t.nav.myCustomers, href: '/dashboard/customers', icon: UserRound },
         { name: t.nav.retention, href: '/dashboard/retention', icon: HeartHandshake },
+        { name: t.nav.loyalty, href: '/dashboard/loyalty', icon: Stamp },
         { name: t.nav.coupons, href: '/dashboard/coupons', icon: Ticket },
       ],
     },

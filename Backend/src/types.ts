@@ -35,6 +35,14 @@ export type Env = Cloudflare.Env & {
   /** Fallback approved Meta template name for automated retention reminders
    *  when a tenant has not configured provider template metadata. */
   RETENTION_WHATSAPP_TEMPLATE_NAME?: string;
+  /** Optional HMAC secret for loyalty card access tokens. Falls back to
+   *  COOKIE_SIGNING_KEY and then a local development secret. */
+  LOYALTY_TOKEN_SECRET?: string;
+  /** Optional fallback approved Meta template names for automated loyalty
+   *  notifications when a tenant has not configured provider metadata. */
+  LOYALTY_WHATSAPP_TEMPLATE_WELCOME?: string;
+  LOYALTY_WHATSAPP_TEMPLATE_READY?: string;
+  LOYALTY_WHATSAPP_TEMPLATE_EXPIRING?: string;
   /** HMAC key for server-set identities (signed spin visitor cookie). */
   COOKIE_SIGNING_KEY?: string;
   /** When set (secret), /health requires the matching `x-health-token` header

@@ -1,0 +1,2060 @@
+import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from '../types';
+import { handleLoyaltyRoute } from '../features/loyalty';
+import { handleLoyaltyPublicRoute } from '../features/loyalty/handlers/public';
+import { handlePublicCampaignRoute } from '../routes/public';
+import { handleRetentionRoute } from '../features/retention';
+import { handleWebhookRoute } from '../routes/webhooks';
+import { runLoyaltyNotifications } from '../features/loyalty/automation/outbox';
+import { reconcileLoyalty } from '../features/loyalty/automation/reconcile';
+import { sha256Hex } from '../lib/crypto';
+import { jsonRequest, seedMerchant, type SeededMerchant } from './helpers/fixtures';
+import { createTestEnv, type TestDatabase, type TestEnv } from './helpers/d1';
+
+const FIXED_NOW = '2026-03-10T10:00:00.000Z';
+
+let testEnv: TestEnv;
+let db: TestDatabase;
+let env: Env;
+let alice: SeededMerchant;
+let bob: SeededMerchant;
+let staff: SeededMerchant;
+
+async function readBody(response: Response): Promise<any> {
+  return (await response.json()) as any;
+}
+
+function expectNoStore(response: Response): void {
+  expect(response.headers.get('cache-control')).toBe('no-store');
+}
+
+async function api(
+  path: string,
+  method = 'GET',
+  payload?: unknown,
+  token: string = alice.token,
+): Promise<Response> {
+  return handleLoyaltyRoute(jsonRequest(`/api/loyalty${path}`, method, payload, token), env);
+}
+
+async function retentionApi(
+  path: string,
+  method = 'GET',
+  payload?: unknown,
+  token: string = alice.token,
+): Promise<Response> {
+  return handleRetentionRoute(jsonRequest(`/api/retention${path}`, method, payload, token), env);
+}
+
+async function publicApi(
+  code: string,
+  action: string | null,
+  method = 'GET',
+  payload?: unknown,
+  query = '',
+): Promise<Response> {
+  const suffix = action ? `/${action}` : '';
+  return handleLoyaltyPublicRoute(
+    jsonRequest(`/api/public/loyalty/${code}${suffix}${query}`, method, payload),
+    env,
+  );
+}
+
+async function addStaff(): Promise<SeededMerchant> {
+  const member = await seedMerchant(db, {
+    email: `staff-${crypto.randomUUID()}@example.test`,
+    withBusiness: false,
+  });
+  db.prepare(
+    `INSERT INTO business_members (id, business_id, user_id, role, created_at)
+     VALUES (?, ?, ?, 'STAFF', ?)`,
+  )
+    .bind(crypto.randomUUID(), alice.businessId, member.userId, new Date().toISOString())
+    .run();
+  return member;
+}
+
+async function setProgram(overrides: Record<string, unknown> = {}): Promise<any> {
+  const response = await api('/program', 'PUT', {
+    name: 'Carte Café',
+    targetStamps: 3,
+    creditLimit: 10,
+    creditPeriod: 'day',
+    rewardTitle: 'Un café offert',
+    rewardDescription: 'Un café gratuit à la prochaine visite.',
+    rewardExpiryDays: 30,
+    redemptionTtlMinutes: 10,
+    ...overrides,
+  });
+  expect(response.status).toBe(200);
+  expectNoStore(response);
+  return (await readBody(response)).program;
+}
+
+async function createQr(payload: Record<string, unknown> = {}): Promise<any> {
+  const response = await api('/qr', 'POST', {
+    label: 'Comptoir',
+    location: 'Entrée',
+    ...payload,
+  });
+  expect(response.status).toBe(201);
+  return (await readBody(response)).qr;
+}
+
+async function join(
+  code: string,
+  payload: Record<string, unknown> = {},
+): Promise<{ response: Response; body: any }> {
+  const response = await publicApi(code, 'join', 'POST', {
+    firstName: 'Amira Ben Ali',
+    phone: '22123456',
+    acceptTerms: true,
+    ...payload,
+  });
+  return { response, body: response.status < 400 ? await readBody(response) : null };
+}
+
+async function joinOk(
+  code: string,
+  payload: Record<string, unknown> = {},
+): Promise<any> {
+  const { response, body } = await join(code, payload);
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  expectNoStore(response);
+  return body;
+}
+
+async function credit(
+  code: string,
+  token: string,
+  payload: Record<string, unknown> = {},
+): Promise<{ response: Response; body: any; error: any }> {
+  const response = await publicApi(code, 'credit', 'POST', { token, ...payload });
+  const body = await readBody(response);
+  return { response, body, error: body?.details };
+}
+
+async function setupPublic(programOverrides: Record<string, unknown> = {}) {
+  const program = await setProgram(programOverrides);
+  const qr = await createQr();
+  return { program, qr, code: qr.publicCode as string };
+}
+
+async function joinAndCredit(
+  code: string,
+  stamps: number,
+  joinPayload: Record<string, unknown> = {},
+): Promise<{ token: string; cardId: string; cards: any[] }> {
+  const joined = await joinOk(code, joinPayload);
+  let token = joined.token as string;
+  let card = joined.card;
+  const cards = [card];
+  for (let i = 0; i < stamps; i += 1) {
+    const result = await credit(code, token, { requestId: `req-${i}-${crypto.randomUUID().slice(0, 8)}` });
+    expect(result.response.status, JSON.stringify(result.body)).toBe(200);
+    card = result.body.card;
+    cards.push(card);
+  }
+  return { token, cardId: card.id, cards };
+}
+
+beforeEach(async () => {
+  testEnv = createTestEnv();
+  db = testEnv.DB;
+  env = testEnv as unknown as Env;
+  alice = await seedMerchant(db, { businessName: 'Alice Beauty' });
+  bob = await seedMerchant(db, { businessName: 'Bob Shop' });
+  staff = await addStaff();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  db.close();
+});
+
+describe('loyalty authenticated routing, auth and program configuration', () => {
+  it('requires authentication, isolates tenants and returns no-store on admin routes', async () => {
+    const anonymous = await handleLoyaltyRoute(
+      jsonRequest('/api/loyalty/program', 'GET'),
+      env,
+    );
+    expect(anonymous.status).toBe(401);
+    expectNoStore(anonymous);
+
+    const forbidden = await api('/program', 'GET', undefined, staff.token);
+    expect(forbidden.status).toBe(200);
+    expect((await readBody(forbidden)).permissions).toEqual({ canManage: false });
+    expectNoStore(forbidden);
+
+    const unknown = await api('/nope');
+    expect(unknown.status).toBe(404);
+    expectNoStore(unknown);
+
+    const methodNotAllowed = await api('/program', 'PATCH', {});
+    expect(methodNotAllowed.status).toBe(405);
+    expect(methodNotAllowed.headers.get('allow')).toBe('GET, PUT');
+    expectNoStore(methodNotAllowed);
+
+    // Cross-tenant reads/writes never see Bob's data from Alice's token.
+    const aliceQr = await createQr();
+    const crossPatch = await api(`/qr/${aliceQr.id}`, 'PATCH', { label: 'Hacked' }, bob.token);
+    expect(crossPatch.status).toBe(404);
+    const crossDelete = await api(`/qr/${aliceQr.id}`, 'DELETE', undefined, bob.token);
+    expect(crossDelete.status).toBe(404);
+    const crossCards = await api('/cards', 'GET', undefined, bob.token);
+    expect(crossCards.status).toBe(200);
+    expect((await readBody(crossCards)).cards).toEqual([]);
+  });
+
+  it('provisions a default active program and exposes read-only design assets', async () => {
+    const response = await api('/program');
+    expect(response.status).toBe(200);
+    const payload = await readBody(response);
+    expect(payload.permissions).toEqual({ canManage: true });
+    expect(payload.business).toEqual({
+      name: 'Alice Beauty',
+      logo: null,
+      timezone: 'UTC',
+    });
+    expect(payload.program).toMatchObject({
+      exists: true,
+      mode: 'stamps',
+      targetStamps: 8,
+      welcomeStamp: false,
+      creditLimit: 1,
+      creditPeriod: 'day',
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 10,
+      themeKey: 'classic',
+      active: true,
+    });
+    expect(payload.program.name).toContain('Alice Beauty');
+
+    // Idempotent on repeated loads.
+    const second = await readBody(await api('/program'));
+    expect(second.program.updatedAt).toBe(payload.program.updatedAt);
+    const programCount = db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM loyalty_programs WHERE business_id = ?',
+      alice.businessId,
+    )[0].count;
+    expect(programCount).toBe(1);
+
+    const design = await api('/design');
+    expect(design.status).toBe(200);
+    const designBody = await readBody(design);
+    expect(designBody.themes.map((theme: any) => theme.key)).toEqual([
+      'classic',
+      'minimal',
+      'nature',
+      'luxe',
+      'tunisian',
+    ]);
+    expect(designBody.stampIcons).toEqual(['star', 'heart', 'coffee', 'gift', 'flower', 'crown']);
+    expect(designBody.posterTemplates.map((item: any) => item.key)).toEqual([
+      'counter_standee_a5',
+      'table_tent_a5',
+      'round_sticker',
+      'social_square',
+    ]);
+    expect(designBody.locales).toEqual(['fr', 'ar-TN', 'en']);
+  });
+
+  it('validates and persists program updates with owner-only access and audit', async () => {
+    await setProgram({
+      name: 'Carte Beauté',
+      description: 'Programme fidélité',
+      targetStamps: 6,
+      welcomeStamp: true,
+      creditLimit: 2,
+      creditPeriod: 'week',
+      rewardTitle: 'Soin offert',
+      rewardDescription: null,
+      rewardExpiryDays: 15,
+      redemptionTtlMinutes: 15,
+      themeKey: 'luxe',
+      primaryColor: '#123456',
+      accentColor: '#ABCDEF',
+      stampIcon: 'crown',
+      active: true,
+    });
+    const payload = await readBody(await api('/program'));
+    expect(payload.program).toMatchObject({
+      exists: true,
+      name: 'Carte Beauté',
+      description: 'Programme fidélité',
+      targetStamps: 6,
+      welcomeStamp: true,
+      creditLimit: 2,
+      creditPeriod: 'week',
+      rewardTitle: 'Soin offert',
+      rewardDescription: null,
+      rewardExpiryDays: 15,
+      redemptionTtlMinutes: 15,
+      themeKey: 'luxe',
+      primaryColor: '#123456',
+      accentColor: '#ABCDEF',
+      stampIcon: 'crown',
+      active: true,
+    });
+
+    const invalidPayloads: Array<Record<string, unknown>> = [
+      {},
+      { targetStamps: 1 },
+      { targetStamps: 51 },
+      { creditLimit: 0 },
+      { creditLimit: 11 },
+      { creditPeriod: 'year' },
+      { rewardExpiryDays: 0 },
+      { rewardExpiryDays: 366 },
+      { redemptionTtlMinutes: 4 },
+      { redemptionTtlMinutes: 121 },
+      { themeKey: 'neon' },
+      { stampIcon: 'rocket' },
+      { primaryColor: 'red' },
+      { accentColor: '#12345' },
+      { name: '   ' },
+    ];
+    for (const invalid of invalidPayloads) {
+      const response = await api('/program', 'PUT', invalid);
+      expect(response.status, JSON.stringify(invalid)).toBe(400);
+      expectNoStore(response);
+    }
+
+    const staffPut = await api('/program', 'PUT', { targetStamps: 4 }, staff.token);
+    expect(staffPut.status).toBe(403);
+
+    const auditCount = db.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM audit_logs
+       WHERE business_id = ? AND action = 'loyalty.program.updated'`,
+      alice.businessId,
+    )[0].count;
+    expect(auditCount).toBe(1);
+  });
+});
+
+describe('loyalty QR codes', () => {
+  it('creates, lists, patches, deactivates QR codes and rejects staff mutations', async () => {
+    await api('/program');
+    const created = await createQr({ label: '  Caisse 1  ', location: '' });
+    expect(created).toMatchObject({
+      label: 'Caisse 1',
+      location: null,
+      active: true,
+      scanCount: 0,
+      joinCount: 0,
+    });
+    expect(created.publicCode).toMatch(/^[A-Z0-9]{10}$/);
+
+    const staffCreate = await api('/qr', 'POST', {}, staff.token);
+    expect(staffCreate.status).toBe(403);
+
+    const list = await readBody(await api('/qr'));
+    expect(list.qrCodes).toHaveLength(1);
+    expect(list.qrCodes[0].id).toBe(created.id);
+
+    const patched = await api(`/qr/${created.id}`, 'PATCH', {
+      label: 'Terrasse',
+      location: 'Jardin',
+      active: false,
+    });
+    expect(patched.status).toBe(200);
+    expect((await readBody(patched)).qr).toMatchObject({
+      label: 'Terrasse',
+      location: 'Jardin',
+      active: false,
+    });
+
+    const emptyPatch = await api(`/qr/${created.id}`, 'PATCH', {});
+    expect(emptyPatch.status).toBe(400);
+
+    await api(`/qr/${created.id}`, 'PATCH', { active: true });
+    const deleted = await api(`/qr/${created.id}`, 'DELETE');
+    expect(deleted.status).toBe(200);
+    expect((await readBody(deleted)).qr.active).toBe(false);
+
+    const auditActions = db
+      .query<{ action: string }>(
+        `SELECT action FROM audit_logs WHERE business_id = ? AND action LIKE 'loyalty.qr.%' ORDER BY created_at`,
+        alice.businessId,
+      )
+      .map((row) => row.action);
+    expect(auditActions).toEqual([
+      'loyalty.qr.created',
+      'loyalty.qr.updated',
+      'loyalty.qr.updated',
+      'loyalty.qr.deactivated',
+    ]);
+  });
+});
+
+describe('loyalty public config, join and card session', () => {
+  it('serves public config with no-store, increments scans and hides data for inactive/invalid codes', async () => {
+    const { qr, code } = await setupPublic();
+    const response = await publicApi(code, null, 'GET');
+    expect(response.status).toBe(200);
+    expectNoStore(response);
+    const payload = await readBody(response);
+    expect(payload.program).toMatchObject({
+      mode: 'stamps',
+      name: 'Carte Café',
+      targetStamps: 3,
+      welcomeStamp: false,
+      creditLimit: 10,
+      creditPeriod: 'day',
+      rewardTitle: 'Un café offert',
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 10,
+      themeKey: 'classic',
+    });
+    expect(payload.business).toEqual({ name: 'Alice Beauty', logo: null });
+    expect(payload.qr).toEqual({
+      publicCode: code,
+      label: 'Comptoir',
+      location: 'Entrée',
+    });
+    expect(payload.turnstileSiteKey).toBeNull();
+    expect(payload.program).not.toHaveProperty('retentionServiceId');
+
+    const scanCount = db.query<{ scan_count: number }>(
+      'SELECT scan_count FROM loyalty_qr_codes WHERE id = ?',
+      qr.id,
+    )[0].scan_count;
+    expect(scanCount).toBe(1);
+
+    // Unknown code.
+    const unknown = await publicApi('ZZZZZZZZZZ', null, 'GET');
+    expect(unknown.status).toBe(404);
+    expectNoStore(unknown);
+
+    // Wrong method.
+    const wrongMethod = await publicApi(code, null, 'POST', {});
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('allow')).toBe('GET');
+    expectNoStore(wrongMethod);
+
+    // Deactivated QR.
+    await api(`/qr/${qr.id}`, 'PATCH', { active: false });
+    expect((await publicApi(code, null, 'GET')).status).toBe(404);
+
+    // Reactivated QR but inactive program.
+    await api(`/qr/${qr.id}`, 'PATCH', { active: true });
+    await api('/program', 'PUT', { active: false });
+    expect((await publicApi(code, null, 'GET')).status).toBe(404);
+  });
+
+  it('routes public loyalty through the shared public handler without caching', async () => {
+    const { code } = await setupPublic();
+    const response = await handlePublicCampaignRoute(
+      new Request(`https://example.test/api/public/loyalty/${code}`),
+      env,
+    );
+    expect(response.status).toBe(200);
+    expectNoStore(response);
+    expect((await readBody(response)).qr.publicCode).toBe(code);
+  });
+
+  it('joins with first name + phone, stores consent, creates retention customer/card and reopens on another device', async () => {
+    const { code, qr } = await setupPublic();
+
+    const badTerms = await join(code, { acceptTerms: false });
+    expect(badTerms.response.status).toBe(400);
+    const badPhone = await join(code, { phone: 'abc' });
+    expect(badPhone.response.status).toBe(400);
+    const blankName = await join(code, { firstName: '   ' });
+    expect(blankName.response.status).toBe(400);
+
+    const first = await joinOk(code, {
+      firstName: 'Amira Ben Ali',
+      phone: '22123456',
+      whatsappConsent: true,
+      locale: 'en',
+    });
+    expect(first.created).toBe(true);
+    expect(first.card).toMatchObject({
+      firstName: 'Amira',
+      balance: 0,
+      targetStamps: 3,
+      lifetimeStamps: 0,
+      status: 'active',
+      rewardReady: false,
+      stampsRemaining: 3,
+    });
+    expect(first.token).toMatch(/^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/);
+    // Public payload only exposes first name and progress.
+    const serialized = JSON.stringify(first);
+    expect(serialized).not.toContain('22123456');
+    expect(serialized).not.toContain('Ben Ali');
+
+    const customer = db.query<any>(
+      'SELECT * FROM retention_customers WHERE business_id = ? AND phone_e164 = ?',
+      alice.businessId,
+      '+21622123456',
+    )[0];
+    expect(customer).toMatchObject({
+      full_name: 'Amira Ben Ali',
+      phone_e164: '+21622123456',
+      preferred_locale: 'en',
+      status: 'active',
+    });
+    const consent = db.query<any>(
+      'SELECT * FROM retention_customer_consents WHERE business_id = ? AND customer_id = ?',
+      alice.businessId,
+      customer.id,
+    )[0];
+    expect(consent).toMatchObject({ channel: 'whatsapp', status: 'granted', source: 'loyalty_qr' });
+
+    const cardRow = db.query<any>(
+      'SELECT * FROM loyalty_cards WHERE business_id = ? AND customer_id = ?',
+      alice.businessId,
+      customer.id,
+    )[0];
+    expect(cardRow.joined_via_qr_id).toBe(qr.id);
+
+    const joinEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'join'`,
+      alice.businessId,
+      cardRow.id,
+    );
+    expect(joinEvents).toHaveLength(1);
+    expect(joinEvents[0].delta).toBe(0);
+    expect(JSON.parse(joinEvents[0].metadata)).toMatchObject({
+      qrPublicCode: code,
+      locale: 'en',
+      whatsappConsent: true,
+      termsAcceptedAt: expect.any(String),
+    });
+    expect(joinEvents[0].metadata).toContain('termsAcceptedAt');
+
+    const qrAfter = db.query<any>('SELECT * FROM loyalty_qr_codes WHERE id = ?', qr.id)[0];
+    expect(qrAfter.join_count).toBe(1);
+
+    // Same card via token.
+    const session = await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(first.token)}`);
+    expect(session.status).toBe(200);
+    expectNoStore(session);
+    const sessionBody = await readBody(session);
+    expect(sessionBody.card.id).toBe(first.card.id);
+    expect(sessionBody.card.balance).toBe(0);
+    expect(sessionBody.program.targetStamps).toBe(3);
+
+    // Reopen on a new device with the same phone: same card, no duplicate.
+    const reopenResult = await join(code, {
+      firstName: 'Amira B.',
+      phone: '+21622123456',
+      locale: 'fr',
+    });
+    expect(reopenResult.response.status, JSON.stringify(reopenResult.body)).toBe(200);
+    expectNoStore(reopenResult.response);
+    const reopened = reopenResult.body;
+    expect(reopened.created).toBe(false);
+    expect(reopened.card.id).toBe(first.card.id);
+    // Access tokens are deterministic per card, so every device gets the same stable link.
+    expect(reopened.token).toBe(first.token);
+    expect((await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(reopened.token)}`)).status).toBe(200);
+
+    const cards = db.query<any>(
+      'SELECT * FROM loyalty_cards WHERE business_id = ?',
+      alice.businessId,
+    );
+    expect(cards).toHaveLength(1);
+    const joins = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'join'`,
+      alice.businessId,
+      first.card.id,
+    );
+    expect(joins).toHaveLength(1);
+  });
+
+  it('applies the welcome stamp once when enabled', async () => {
+    const { code } = await setupPublic({ welcomeStamp: true, targetStamps: 3 });
+    const joined = await joinOk(code);
+    expect(joined.card).toMatchObject({
+      balance: 1,
+      lifetimeStamps: 1,
+      stampsRemaining: 2,
+      status: 'active',
+    });
+    const joinEvent = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'join'`,
+      alice.businessId,
+      joined.card.id,
+    )[0];
+    expect(joinEvent.delta).toBe(1);
+
+    // Reopening does not grant the welcome stamp again.
+    const reopened = await join(code);
+    expect(reopened.response.status).toBe(200);
+    expect(reopened.body.created).toBe(false);
+    expect(reopened.body.card.balance).toBe(1);
+  });
+
+  it('rejects invalid, foreign-tenant and archived-customer access', async () => {
+    const { code } = await setupPublic();
+    const joined = await joinOk(code);
+
+    expect((await publicApi(code, 'card', 'GET', undefined, '?token=garbage')).status).toBe(401);
+    expect((await publicApi(code, 'card', 'GET')).status).toBe(401);
+    expect((await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(joined.token)}x`)).status).toBe(401);
+
+    // Bob's QR code must not accept Alice's card token.
+    const bobProgram = await api('/program', 'PUT', { name: 'Bob Card' }, bob.token);
+    expect(bobProgram.status).toBe(200);
+    const bobQr = (await readBody(await api('/qr', 'POST', {}, bob.token))).qr;
+    const crossCard = await publicApi(
+      bobQr.publicCode,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(joined.token)}`,
+    );
+    expect(crossCard.status).toBe(401);
+
+    // Archived customer cannot join again.
+    db.prepare(
+      `UPDATE retention_customers SET status = 'archived' WHERE business_id = ? AND phone_e164 = ?`,
+    )
+      .bind(alice.businessId, '+21622123456')
+      .run();
+    const archivedJoin = await join(code, { phone: '22123456' });
+    expect(archivedJoin.response.status).toBe(409);
+  });
+
+  it('enforces phone/card throttles and Turnstile when configured', async () => {
+    const { code } = await setupPublic();
+    const phoneHash = await sha256Hex('+21622123456');
+    await env.TOKENS.put(`loyalty:throttle:join:${alice.businessId}:${phoneHash}`, '30');
+    const throttledJoin = await join(code);
+    expect(throttledJoin.response.status).toBe(429);
+    await env.TOKENS.put(`loyalty:throttle:join:${alice.businessId}:${phoneHash}`, '0');
+
+    const joined = await joinOk(code);
+    await env.TOKENS.put(`loyalty:throttle:credit:${alice.businessId}:${joined.card.id}`, '30');
+    const throttledCredit = await credit(code, joined.token);
+    expect(throttledCredit.response.status).toBe(429);
+    await env.TOKENS.put(`loyalty:throttle:credit:${alice.businessId}:${joined.card.id}`, '0');
+    await env.TOKENS.put(`loyalty:throttle:code:${alice.businessId}:${joined.card.id}`, '20');
+    const throttledCode = await publicApi(code, 'redemption', 'POST', { token: joined.token });
+    expect(throttledCode.status).toBe(429);
+
+    // Turnstile enforced when secret is present.
+    (env as any).TURNSTILE_SECRET_KEY = 'turnstile-secret.test';
+    const siteverify = vi.fn(async (_url: string, init: RequestInit) => {
+      const params = new URLSearchParams(String(init.body ?? ''));
+      if (params.get('response') === 'good-token') {
+        return new Response(JSON.stringify({ success: true, action: 'loyalty_join' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ success: false }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', siteverify);
+
+    const blocked = await join(code, { phone: '27111222' });
+    expect(blocked.response.status).toBe(403);
+    expect(blocked.body).toBeNull();
+    const blockedBody = await readBody(blocked.response);
+    expect(blockedBody.details).toEqual({ reason: 'turnstile' });
+    expect(siteverify).not.toHaveBeenCalled();
+
+    const accepted = await join(code, { phone: '27111222', turnstileToken: 'good-token' });
+    expect(accepted.response.status).toBe(201);
+    expect(siteverify).toHaveBeenCalledTimes(1);
+
+    // Credit enforces the loyalty_credit action.
+    const creditNoToken = await credit(code, joined.token);
+    expect(creditNoToken.response.status).toBe(403);
+    (env as any).TURNSTILE_SECRET_KEY = undefined;
+  });
+});
+
+describe('loyalty stamp frequency, periods and timezone', () => {
+  it('enforces the daily limit, returns next eligibility and keeps request replays idempotent', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 8,
+      creditLimit: 1,
+      creditPeriod: 'day',
+    });
+    const joined = await joinOk(code);
+
+    const first = await credit(code, joined.token, { requestId: 'daily-request-1' });
+    expect(first.response.status).toBe(200);
+    expect(first.body).toMatchObject({
+      rewardUnlocked: false,
+      replayed: false,
+      card: {
+        balance: 1,
+        lifetimeStamps: 1,
+        stampsRemaining: 7,
+        nextCreditAt: '2026-03-11T00:00:00.000Z',
+      },
+    });
+    expectNoStore(first.response);
+
+    const second = await credit(code, joined.token, { requestId: 'daily-request-2' });
+    expect(second.response.status).toBe(409);
+    expect(second.error).toEqual({
+      reason: 'period_limit',
+      nextCreditAt: '2026-03-11T00:00:00.000Z',
+    });
+    expect(second.body.card).toBeUndefined();
+    // The denied request must leave the card's limit info visible on read.
+    const session = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(joined.token)}`,
+    );
+    expect((await readBody(session)).card).toMatchObject({
+      balance: 1,
+      nextCreditAt: '2026-03-11T00:00:00.000Z',
+    });
+
+    // Replaying the settled request still returns 200 and adds nothing, even
+    // though the period limit is now reached.
+    const replay = await credit(code, joined.token, { requestId: 'daily-request-1' });
+    expect(replay.response.status).toBe(200);
+    expect(replay.body).toMatchObject({
+      replayed: true,
+      card: { balance: 1, lifetimeStamps: 1 },
+    });
+
+    const earnEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'earn'`,
+      alice.businessId,
+      joined.card.id,
+    );
+    expect(earnEvents).toHaveLength(1);
+
+    // Next day is eligible again.
+    vi.setSystemTime(new Date('2026-03-11T00:00:01.000Z'));
+    const nextDay = await credit(code, joined.token, { requestId: 'daily-request-3' });
+    expect(nextDay.response.status).toBe(200);
+    expect(nextDay.body.card).toMatchObject({ balance: 2, lifetimeStamps: 2 });
+  });
+
+  it('uses the business timezone for the daily boundary', async () => {
+    db.prepare(`UPDATE businesses SET timezone = 'Africa/Tunis' WHERE id = ?`)
+      .bind(alice.businessId)
+      .run();
+    vi.useFakeTimers();
+    // 23:30 UTC = 00:30 next day in Tunis (UTC+1).
+    vi.setSystemTime(new Date('2026-03-10T23:30:00.000Z'));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 8,
+      creditLimit: 1,
+      creditPeriod: 'day',
+    });
+    const joined = await joinOk(code);
+    const first = await credit(code, joined.token, { requestId: 'tz-request-1' });
+    expect(first.response.status).toBe(200);
+    const earn = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'earn'`,
+      alice.businessId,
+      joined.card.id,
+    )[0];
+    expect(earn.local_date).toBe('2026-03-11');
+
+    const second = await credit(code, joined.token, { requestId: 'tz-request-2' });
+    expect(second.response.status).toBe(409);
+    expect(second.error.nextCreditAt).toBe('2026-03-11T23:00:00.000Z');
+  });
+
+  it('computes weekly limits starting Monday and monthly limits per calendar month', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-11T10:00:00.000Z')); // Wednesday
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 8,
+      creditLimit: 2,
+      creditPeriod: 'week',
+    });
+    const joined = await joinOk(code);
+    expect((await credit(code, joined.token, { requestId: 'week-request-1' })).response.status).toBe(200);
+    expect((await credit(code, joined.token, { requestId: 'week-request-2' })).response.status).toBe(200);
+    const capped = await credit(code, joined.token, { requestId: 'week-request-3' });
+    expect(capped.response.status).toBe(409);
+    expect(capped.error).toEqual({
+      reason: 'period_limit',
+      nextCreditAt: '2026-03-16T00:00:00.000Z',
+    });
+
+    // Sunday is still the same Monday-based week.
+    vi.setSystemTime(new Date('2026-03-15T23:59:00.000Z'));
+    expect((await credit(code, joined.token, { requestId: 'week-request-4' })).response.status).toBe(409);
+
+    // Monday starts a fresh week.
+    vi.setSystemTime(new Date('2026-03-16T00:00:01.000Z'));
+    const monday = await credit(code, joined.token, { requestId: 'week-request-5' });
+    expect(monday.response.status).toBe(200);
+    expect(monday.body.card.balance).toBe(3);
+
+    // Monthly period rolls over on the first of next month.
+    await setProgram({ targetStamps: 8, creditLimit: 1, creditPeriod: 'month' });
+    vi.setSystemTime(new Date('2026-03-31T10:00:00.000Z'));
+    const monthlyJoin = await joinOk(code, { phone: '29111222' });
+    expect((await credit(code, monthlyJoin.token, { requestId: 'month-request-1' })).response.status).toBe(200);
+    const monthCapped = await credit(code, monthlyJoin.token, { requestId: 'month-request-2' });
+    expect(monthCapped.response.status).toBe(409);
+    expect(monthCapped.error).toEqual({
+      reason: 'period_limit',
+      nextCreditAt: '2026-04-01T00:00:00.000Z',
+    });
+    vi.setSystemTime(new Date('2026-04-01T00:00:01.000Z'));
+    expect((await credit(code, monthlyJoin.token, { requestId: 'month-request-3' })).response.status).toBe(200);
+  });
+});
+
+describe('loyalty reward lifecycle', () => {
+  it('unlocks a reward at target, issues short-lived codes, validates once and resets the card', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 3,
+      creditLimit: 10,
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 10,
+    });
+    const joined = await joinOk(code);
+    const token = joined.token as string;
+    const cardId = joined.card.id as string;
+
+    expect((await credit(code, token, { requestId: 'reward-request-1' })).response.status).toBe(200);
+    expect((await credit(code, token, { requestId: 'reward-request-2' })).response.status).toBe(200);
+    const third = await credit(code, token, { requestId: 'reward-request-3' });
+    expect(third.response.status).toBe(200);
+    expect(third.body.rewardUnlocked).toBe(true);
+    expect(third.body.card).toMatchObject({
+      balance: 3,
+      lifetimeStamps: 3,
+      status: 'reward_ready',
+      rewardReady: true,
+      rewardUnlockedAt: FIXED_NOW,
+      rewardExpiresAt: '2026-04-09T10:00:00.000Z',
+      stampsRemaining: 0,
+    });
+    const rewardIssued = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'reward_issued'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(rewardIssued).toHaveLength(1);
+
+    // No further stamps while reward is pending.
+    const blocked = await credit(code, token, { requestId: 'reward-request-4' });
+    expect(blocked.response.status).toBe(409);
+    expect(blocked.error).toEqual({
+      reason: 'reward_ready',
+      rewardExpiresAt: '2026-04-09T10:00:00.000Z',
+    });
+
+    // Generate a redemption code.
+    const issuedRes = await publicApi(code, 'redemption', 'POST', { token });
+    expect(issuedRes.status).toBe(200);
+    expectNoStore(issuedRes);
+    const issued = await readBody(issuedRes);
+    expect(issued.code).toMatch(/^[A-Z23456789]{8}$/);
+    expect(issued.codeExpiresAt).toBe('2026-03-10T10:10:00.000Z');
+    expect(issued.expiresAt).toBe('2026-04-09T10:00:00.000Z');
+    expect(issued.redemption).toMatchObject({
+      rewardTitle: 'Un café offert',
+      status: 'issued',
+      issuedAt: FIXED_NOW,
+    });
+    expect(issued.redemption).not.toHaveProperty('codeHash');
+
+    // Requesting again rotates the code: previous issued code is expired.
+    const rotated = await readBody(
+      await publicApi(code, 'redemption', 'POST', { token }),
+    );
+    const oldRows = db.query<any>(
+      `SELECT status FROM loyalty_redemptions WHERE business_id = ? AND code_hash = ?`,
+      alice.businessId,
+      await sha256Hex(`loyalty-redemption:${alice.businessId}:${issued.code}`),
+    );
+    expect(oldRows[0].status).toBe('expired');
+    const issuedCount = db.query<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM loyalty_redemptions
+       WHERE business_id = ? AND card_id = ? AND status = 'issued'`,
+      alice.businessId,
+      cardId,
+    )[0].count;
+    expect(issuedCount).toBe(1);
+
+    // Pending list shows it; unknown code is 404; cross-tenant code is 404.
+    const pending = await readBody(await api('/redemptions?status=pending'));
+    expect(pending.redemptions).toHaveLength(1);
+    expect(pending.redemptions[0]).toMatchObject({
+      rewardTitle: 'Un café offert',
+      status: 'issued',
+      codeActive: true,
+      cardBalance: 3,
+      cardStatus: 'reward_ready',
+    });
+    expect(pending.redemptions[0]).not.toHaveProperty('code');
+    expect(pending.redemptions[0]).not.toHaveProperty('codeHash');
+
+    expect((await api('/redemptions/validate', 'POST', { code: 'WRONG123' })).status).toBe(404);
+    expect((await api('/redemptions/validate', 'POST', { code: rotated.code }, bob.token)).status).toBe(404);
+    expect((await api('/redemptions/validate', 'POST', { code: 'abc' })).status).toBe(400);
+
+    // Staff validates the reward at the counter.
+    const validated = await api('/redemptions/validate', 'POST', { code: rotated.code }, staff.token);
+    expect(validated.status).toBe(200);
+    expectNoStore(validated);
+    const validatedBody = await readBody(validated);
+    expect(validatedBody.card).toMatchObject({
+      balance: 0,
+      status: 'active',
+      lifetimeStamps: 3,
+      rewardUnlockedAt: null,
+      rewardExpiresAt: null,
+      stampsRemaining: 3,
+    });
+    expect(validatedBody.redemption).toMatchObject({
+      status: 'redeemed',
+      redeemedAt: FIXED_NOW,
+    });
+
+    const redeemEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'redeem'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(redeemEvents).toHaveLength(1);
+    expect(redeemEvents[0].delta).toBe(-3);
+    expect(JSON.parse(redeemEvents[0].metadata)).toMatchObject({
+      rewardTitle: 'Un café offert',
+    });
+
+    // Reusing the code fails; history now lists it; card can earn again.
+    const reused = await api('/redemptions/validate', 'POST', { code: rotated.code });
+    expect(reused.status).toBe(409);
+    const history = await readBody(await api('/redemptions?status=history'));
+    // Both the rotated (expired) code and the redeemed one are history.
+    expect(history.redemptions).toHaveLength(2);
+    expect(history.redemptions.map((row: any) => row.status).sort()).toEqual(['expired', 'redeemed']);
+    expect(history.redemptions.every((row: any) => row.codeActive === false)).toBe(true);
+    const afterReset = await credit(code, token, { requestId: 'reward-request-5' });
+    expect(afterReset.response.status).toBe(200);
+    expect(afterReset.body.card).toMatchObject({
+      balance: 1,
+      lifetimeStamps: 4,
+      status: 'active',
+    });
+  });
+
+  it('cancels a pending reward atomically and blocks cancellation when none is pending', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10 });
+    const { token, cardId } = await joinAndCredit(code, 2);
+
+    const beforeCancel = await publicApi(code, 'redemption', 'POST', { token });
+    expect(beforeCancel.status).toBe(200);
+    const issuedBeforeCancel = await readBody(beforeCancel);
+
+    const pendingStatus = db.query<any>(
+      `SELECT status FROM loyalty_cards WHERE id = ?`,
+      cardId,
+    )[0].status;
+    expect(pendingStatus).toBe('reward_ready');
+
+    const cancelled = await api(`/cards/${cardId}/cancel-reward`, 'POST', {
+      reason: 'Geste commercial',
+    }, staff.token);
+    expect(cancelled.status).toBe(200);
+    const cancelledBody = await readBody(cancelled);
+    expect(cancelledBody.card).toMatchObject({
+      balance: 0,
+      status: 'active',
+      rewardReady: false,
+      rewardUnlockedAt: null,
+      rewardExpiresAt: null,
+    });
+    expect(cancelledBody.redemptions[0].status).toBe('cancelled');
+    const cancelEvent = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'cancel_reward'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(cancelEvent).toHaveLength(1);
+    expect(cancelEvent[0].delta).toBe(-2);
+    expect(cancelEvent[0].note).toBe('Geste commercial');
+
+    const secondCancel = await api(`/cards/${cardId}/cancel-reward`, 'POST', {});
+    expect(secondCancel.status).toBe(409);
+    // The cancelled code cannot be validated.
+    const validate = await api('/redemptions/validate', 'POST', { code: issuedBeforeCancel.code });
+    expect(validate.status).toBe(409);
+    expect((await api('/redemptions/validate', 'POST', { code: 'ABC23456' })).status).toBe(404);
+  });
+
+  it('expires a lapsed reward lazily, keeps lifetime totals, expires its code and records an expire event', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 1,
+      redemptionTtlMinutes: 10,
+    });
+    const { token, cardId } = await joinAndCredit(code, 2);
+    const issued = await readBody(await publicApi(code, 'redemption', 'POST', { token }));
+    expect(issued.codeExpiresAt).toBe('2026-03-10T10:10:00.000Z');
+
+    // Advance beyond both the code TTL and the 1-day reward expiry.
+    vi.setSystemTime(new Date('2026-03-11T10:00:01.000Z'));
+    const session = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(token)}`,
+    );
+    const sessionBody = await readBody(session);
+    expect(sessionBody.card).toMatchObject({
+      balance: 0,
+      lifetimeStamps: 2,
+      status: 'active',
+      rewardReady: false,
+      rewardUnlockedAt: null,
+      rewardExpiresAt: null,
+      stampsRemaining: 2,
+    });
+
+    const cardRow = db.query<any>('SELECT * FROM loyalty_cards WHERE id = ?', cardId)[0];
+    expect(cardRow).toMatchObject({ balance: 0, status: 'active', lifetime_stamps: 2 });
+
+    const expireEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'expire'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(expireEvents).toHaveLength(1);
+    expect(expireEvents[0].delta).toBe(-2);
+    expect(JSON.parse(expireEvents[0].metadata)).toEqual({
+      expiredAt: '2026-03-11T10:00:00.000Z',
+    });
+    const redemptionRow = db.query<any>(
+      'SELECT * FROM loyalty_redemptions WHERE business_id = ? AND card_id = ?',
+      alice.businessId,
+      cardId,
+    )[0];
+    expect(redemptionRow.status).toBe('expired');
+
+    // Expiry is idempotent on subsequent reads.
+    await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(token)}`);
+    const eventsAfter = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'expire'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(eventsAfter).toHaveLength(1);
+  });
+
+  it('rejects an expired one-time redemption code and marks it expired', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 5,
+    });
+    const { token, cardId } = await joinAndCredit(code, 2);
+    const issued = await readBody(await publicApi(code, 'redemption', 'POST', { token }));
+    expect(issued.codeExpiresAt).toBe('2026-03-10T10:05:00.000Z');
+    expect(issued.expiresAt).toBe('2026-04-09T10:00:00.000Z');
+
+    vi.setSystemTime(new Date('2026-03-10T10:05:01.000Z'));
+    const validate = await api('/redemptions/validate', 'POST', { code: issued.code });
+    expect(validate.status).toBe(409);
+    const redemptionRow = db.query<any>(
+      'SELECT status FROM loyalty_redemptions WHERE business_id = ? AND card_id = ?',
+      alice.businessId,
+      cardId,
+    )[0];
+    expect(redemptionRow.status).toBe('expired');
+    // The reward itself is still pending, so the customer can refresh the code.
+    const cardRow = db.query<any>('SELECT status FROM loyalty_cards WHERE id = ?', cardId)[0];
+    expect(cardRow.status).toBe('reward_ready');
+    const refreshed = await publicApi(code, 'redemption', 'POST', { token });
+    expect(refreshed.status).toBe(200);
+    const refreshedBody = await readBody(refreshed);
+    expect(refreshedBody.code).not.toBe(issued.code);
+    expect((await api('/redemptions/validate', 'POST', { code: refreshedBody.code })).status).toBe(200);
+  });
+});
+
+describe('loyalty manual card adjustments and KPIs', () => {
+  it('adjusts cards with idempotency, clamps to target, unlocks rewards and records audit/events', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 3, creditLimit: 10 });
+    const { token, cardId } = await joinAndCredit(code, 1);
+
+    const adjust = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: 5,
+      reason: 'Correction caisse',
+      idempotencyKey: 'adj-key-1',
+    }, staff.token);
+    expect(adjust.status).toBe(200);
+    expect((await readBody(adjust)).card).toMatchObject({
+      balance: 3,
+      status: 'reward_ready',
+    });
+
+    // Replaying the same key returns the settled card without re-applying.
+    const replay = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: 5,
+      reason: 'Correction caisse',
+      idempotencyKey: 'adj-key-1',
+    }, staff.token);
+    expect(replay.status).toBe(200);
+    expect((await readBody(replay)).replayed).toBe(true);
+    const adjustEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'adjust'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(adjustEvents).toHaveLength(1);
+    expect(adjustEvents[0].delta).toBe(2);
+    expect(JSON.parse(adjustEvents[0].metadata)).toMatchObject({
+      balanceBefore: 1,
+      balanceAfter: 3,
+      requestedDelta: 5,
+    });
+    const rewardEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'reward_issued'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(rewardEvents).toHaveLength(1);
+
+    // Adjusting a reward-ready card is rejected.
+    const whileReady = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: -1,
+      reason: 'Nope',
+    });
+    expect(whileReady.status).toBe(409);
+
+    // Cancel the reward, then negative guards release their claim.
+    await api(`/cards/${cardId}/cancel-reward`, 'POST', {});
+    const negative = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: -1,
+      reason: 'Trop',
+      idempotencyKey: 'adj-key-neg',
+    });
+    expect(negative.status).toBe(409);
+    const claimedAfterFailure = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND idempotency_key = ?`,
+      alice.businessId,
+      `loyalty:adjust:${alice.businessId}:${cardId}:adj-key-neg`,
+    );
+    expect(claimedAfterFailure).toHaveLength(0);
+
+    // The same key can be retried with a valid delta.
+    const positive = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: 2,
+      reason: 'Retour',
+      idempotencyKey: 'adj-key-neg',
+    });
+    expect(positive.status).toBe(200);
+    expect((await readBody(positive)).card).toMatchObject({ balance: 2, status: 'active' });
+
+    const audit = db.query<any>(
+      `SELECT * FROM audit_logs WHERE business_id = ? AND action = 'loyalty.card.adjusted'`,
+      alice.businessId,
+    );
+    expect(audit.length).toBe(2);
+    expect(JSON.parse(audit[0].metadata)).toMatchObject({
+      delta: expect.any(Number),
+      reason: expect.any(String),
+      rewardUnlocked: expect.any(Boolean),
+    });
+
+    // Validation errors and cross-tenant 404.
+    expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 0, reason: 'x' })).status).toBe(400);
+    expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 1, reason: '' })).status).toBe(400);
+    expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 1, reason: 'x' }, bob.token)).status).toBe(404);
+  });
+
+  it('rejects a positive adjustment when the program target was lowered below the current balance without mutating', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 5, creditLimit: 10 });
+    const { cardId } = await joinAndCredit(code, 0);
+    // Simulate a legacy balance above a later-lowered target.
+    db.prepare(
+      `UPDATE loyalty_cards SET balance = 4, lifetime_stamps = 4 WHERE id = ?`,
+    )
+      .bind(cardId)
+      .run();
+    await setProgram({ targetStamps: 3, creditLimit: 10 });
+
+    const adjust = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: 1,
+      reason: 'Trop haut',
+      idempotencyKey: 'above-target',
+    });
+    expect(adjust.status).toBe(409);
+    const cardRow = db.query<any>('SELECT * FROM loyalty_cards WHERE id = ?', cardId)[0];
+    expect(cardRow.balance).toBe(4);
+    expect(cardRow.lifetime_stamps).toBe(4);
+    const events = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'adjust'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(events).toHaveLength(0);
+  });
+
+  it('lists, searches and filters cards, and returns consistent KPIs', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 3, creditLimit: 10 });
+    const first = await joinAndCredit(code, 3, { firstName: 'Amira Ben Ali', phone: '22123456' });
+    const second = await joinAndCredit(code, 1, { firstName: 'Sami Trabelsi', phone: '25123456' });
+
+    const allCards = await readBody(await api('/cards'));
+    expect(allCards.cards).toHaveLength(2);
+    expect(allCards.cards.map((card: any) => card.firstName).sort()).toEqual(['Amira', 'Sami']);
+    expect(allCards.cards[0]).toHaveProperty('phone');
+    expect(allCards.cards[0]).toHaveProperty('fullName');
+
+    const query = await readBody(await api('/cards?query=sami'));
+    expect(query.cards).toHaveLength(1);
+    expect(query.cards[0].firstName).toBe('Sami');
+    const byPhone = await readBody(await api('/cards?query=22123456'));
+    expect(byPhone.cards).toHaveLength(1);
+    expect(byPhone.cards[0].fullName).toBe('Amira Ben Ali');
+    const ready = await readBody(await api('/cards?status=reward_ready'));
+    expect(ready.cards).toHaveLength(1);
+    expect(ready.cards[0].id).toBe(first.cardId);
+    const active = await readBody(await api('/cards?status=active'));
+    expect(active.cards).toHaveLength(1);
+    expect(active.cards[0].id).toBe(second.cardId);
+    expect((await api('/cards?status=bogus')).status).toBe(400);
+    expect((await api('/cards?limit=0')).status).toBe(400);
+
+    const detail = await readBody(await api(`/cards/${first.cardId}`));
+    expect(detail.card.fullName).toBe('Amira Ben Ali');
+    expect(detail.card.phone).toBe('+21622123456');
+    expect(detail.events.length).toBeGreaterThanOrEqual(4);
+    expect(detail.redemptions).toEqual([]);
+    expect((await api(`/cards/${first.cardId}`, 'GET', undefined, bob.token)).status).toBe(404);
+
+    // Unlock and redeem one reward to exercise redemption KPIs.
+    const token = first.token;
+    const issued = await readBody(await publicApi(code, 'redemption', 'POST', { token }));
+    await api('/redemptions/validate', 'POST', { code: issued.code });
+
+    const kpis = await readBody(await api('/kpis'));
+    expect(kpis.kpis).toMatchObject({
+      totalCards: 2,
+      activeCards: 2,
+      rewardReadyCards: 0,
+      lifetimeStamps: 4,
+      totalRedemptions: 1,
+      pendingRedemptions: 0,
+      rewardsUnlocked: 1,
+      rewardsExpired: 0,
+      rewardsCancelled: 0,
+      joinEvents: 2,
+      earnEvents: 4,
+      scanCount: 0,
+      joinCount: 2,
+      rewardedMembers: 1,
+      redemptionRate: 100,
+    });
+    // Cross-tenant KPIs are empty.
+    const bobKpis = await readBody(await api('/kpis', 'GET', undefined, bob.token));
+    expect(bobKpis.kpis.totalCards).toBe(0);
+    expect(bobKpis.kpis.lifetimeStamps).toBe(0);
+  });
+});
+
+describe('loyalty templates and retention isolation', () => {
+  it('seeds 9 loyalty templates, lists/updates/previews them with provider metadata and validates input', async () => {
+    await setProgram();
+
+    const list = await api('/templates');
+    expect(list.status).toBe(200);
+    const templates = (await readBody(list)).templates as any[];
+    expect(templates).toHaveLength(9);
+    expect(new Set(templates.map((t) => t.key))).toEqual(
+      new Set(['loyalty_welcome', 'loyalty_reward_ready', 'loyalty_reward_expiring']),
+    );
+    const locales = new Set<string>();
+    for (const template of templates) {
+      expect(template.channel).toBe('manual_whatsapp');
+      expect(template.locale).toBeTruthy();
+      locales.add(template.locale);
+      expect(template.variantKey).toBe('A');
+      expect(template.active).toBe(true);
+      expect(template.version).toBe(1);
+      expect(typeof template.body).toBe('string');
+      expect(template.body.length).toBeGreaterThan(20);
+      expect(template.body).toContain('{{client_name}}');
+      expect(Array.isArray(template.providerVariables)).toBe(true);
+      expect(template.providerVariables).toContain('business_name');
+    }
+    expect([...locales].sort()).toEqual(['ar-TN', 'en', 'fr']);
+
+    const updated = await api('/templates/loyalty_welcome/fr', 'PUT', {
+      body: 'Bonjour {{client_name}} chez {{business_name}} : {{balance}}/{{target}} {{unit}} - {{card_url}}',
+      providerTemplateName: 'loyalty_welcome_fr_meta',
+      providerTemplateLocale: 'fr',
+      providerVariables: ['client_name', 'business_name', 'balance', 'target', 'unit', 'card_url'],
+    });
+    expect(updated.status).toBe(200);
+    const updatedBody = await readBody(updated);
+    expect(updatedBody.template).toMatchObject({
+      key: 'loyalty_welcome',
+      locale: 'fr',
+      channel: 'manual_whatsapp',
+      version: 2,
+      providerTemplateName: 'loyalty_welcome_fr_meta',
+      providerTemplateLocale: 'fr',
+      providerVariables: ['client_name', 'business_name', 'balance', 'target', 'unit', 'card_url'],
+      body: 'Bonjour {{client_name}} chez {{business_name}} : {{balance}}/{{target}} {{unit}} - {{card_url}}',
+    });
+
+    // Channel-qualified route works too.
+    const secondUpdate = await api('/templates/loyalty_reward_ready/manual_whatsapp/en', 'PUT', {
+      body: 'Hi {{client_name}}, {{reward_title}} ready until {{expires_date}}.',
+      providerTemplateName: 'loyalty_ready_en_meta',
+      providerTemplateLocale: 'en_US',
+      providerVariables: ['client_name', 'reward_title', 'expires_date'],
+    });
+    expect(secondUpdate.status).toBe(200);
+    expect((await readBody(secondUpdate)).template).toMatchObject({
+      key: 'loyalty_reward_ready',
+      locale: 'en',
+      version: 2,
+    });
+
+    expect((await api('/templates/loyalty_welcome/fr', 'PUT', { body: '' })).status).toBe(400);
+    expect((await api('/templates/loyalty_welcome/fr', 'PUT', { body: '   ' })).status).toBe(400);
+    expect((await api('/templates/winback/fr', 'PUT', { body: 'x' })).status).toBe(400);
+    expect((await api('/templates/loyalty_welcome/de', 'PUT', { body: 'x' })).status).toBe(400);
+    expect((await api('/templates/loyalty_welcome/sms/fr', 'PUT', { body: 'x' })).status).toBe(400);
+    expect(
+      (await api('/templates/loyalty_welcome/fr', 'PUT', {
+        body: 'x',
+        providerVariables: ['not_a_variable'],
+      })).status,
+    ).toBe(400);
+    expect(
+      (await api('/templates/loyalty_welcome/fr', 'PUT', {
+        body: 'x',
+        providerVariables: [],
+      })).status,
+    ).toBe(400);
+    expect(
+      (await api('/templates/loyalty_welcome/fr', 'PUT', { body: 'x' }, staff.token)).status,
+    ).toBe(403);
+
+    const preview = await api('/templates/preview', 'POST', {
+      body: 'Hi {{client_name}} - {{program_name}} {{balance}}/{{target}} {{unit}} {{reward_title}} {{expires_date}} {{card_url}} {{unknown}}',
+      locale: 'en',
+      sample: {
+        clientName: 'Sami',
+        balance: 2,
+        target: 5,
+        rewardTitle: 'Thé offert',
+        expiresDate: '2026-04-01',
+        cardUrl: 'https://app.example.test/l/DEMO',
+      },
+    });
+    expect(preview.status).toBe(200);
+    const previewBody = (await readBody(preview)).preview;
+    expect(previewBody.body).toBe(
+      'Hi Sami - Carte Café 2/5 tampons Thé offert 2026-04-01 https://app.example.test/l/DEMO ',
+    );
+    expect(previewBody.characterCount).toBe(previewBody.body.length);
+    expect(previewBody.waUrl).toContain('https://wa.me/');
+    expect(previewBody.warnings).toEqual(['Unknown placeholder: {{unknown}}']);
+    expect((await api('/templates/preview', 'POST', { body: 'x', locale: 'de' })).status).toBe(400);
+    expect((await api('/templates/preview', 'POST', { body: 'x', sample: { expiresDate: '2026-02-30' } })).status).toBe(400);
+    expect((await api('/templates/preview', 'POST', {})).status).toBe(400);
+  });
+
+  it('keeps retention and loyalty template lists isolated while sharing the same table', async () => {
+    await api('/program');
+    await retentionApi('/bootstrap');
+
+    const loyaltyList = (await readBody(await api('/templates'))).templates as any[];
+    expect(loyaltyList).toHaveLength(9);
+    expect(loyaltyList.every((t) => t.key.startsWith('loyalty_'))).toBe(true);
+
+    const retentionList = (await readBody(await retentionApi('/templates'))).templates as any[];
+    expect(retentionList).toHaveLength(3);
+    expect(retentionList.every((t) => t.key === 'winback')).toBe(true);
+
+    const bootstrap = await readBody(await retentionApi('/bootstrap'));
+    expect(bootstrap.templates).toHaveLength(3);
+    expect(bootstrap.templates.every((t: any) => t.key === 'winback')).toBe(true);
+
+    // Retention PUT still rejects loyalty keys and still edits winback.
+    const winbackPut = await retentionApi('/templates/winback/manual_whatsapp/fr', 'PUT', {
+      body: 'Salut {{client_name}}',
+    });
+    expect(winbackPut.status).toBe(200);
+    const wrongPut = await retentionApi('/templates/loyalty_welcome/manual_whatsapp/fr', 'PUT', {
+      body: 'Nope',
+    });
+    expect(wrongPut.status).toBe(400);
+
+    // Loyalty PUT cannot touch winback rows.
+    expect((await api('/templates/winback/fr', 'PUT', { body: 'Nope' })).status).toBe(400);
+    const winbackRow = db.query<any>(
+      `SELECT body FROM retention_templates WHERE business_id = ? AND key = 'winback' AND locale = 'fr'`,
+      alice.businessId,
+    )[0];
+    expect(winbackRow.body).toBe('Salut {{client_name}}');
+  });
+});
+
+function statusPayload(
+  statuses: Array<{ id: string; status: string; errors?: Array<{ code?: number; message?: string }> }>,
+): string {
+  return JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: { statuses } }] }],
+  });
+}
+
+function inboundPayload(
+  messages: Array<{ id?: string; from?: string; timestamp?: string; type?: string; text?: { body?: string } }>,
+): string {
+  return JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: { messages } }] }],
+  });
+}
+
+function signedEventRequest(raw: string, secret: string, path = '/api/webhooks/whatsapp'): Request {
+  const signature = `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
+  return new Request(`https://campaignflow-backend.test${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body: raw,
+  });
+}
+
+function stubMetaOk(messageId = 'wamid.loyalty.1') {
+  const mock = vi.fn(async () =>
+    new Response(JSON.stringify({ messages: [{ id: messageId }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  );
+  vi.stubGlobal('fetch', mock);
+  return mock;
+}
+
+function metaCall(mock: ReturnType<typeof vi.fn>, index = 0): { url: string; body: any } {
+  const call = mock.mock.calls[index] as any[];
+  const init = (call?.[1] ?? {}) as RequestInit;
+  return { url: String(call?.[0]), body: JSON.parse(String(init?.body ?? '{}')) };
+}
+
+describe('loyalty WhatsApp outbox automation', () => {
+  it('enqueues welcome only with consent, dispatches with rendered variables and is idempotent', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 3, creditLimit: 10 });
+    await api('/templates/loyalty_welcome/fr', 'PUT', {
+      body: 'Bonjour {{client_name}}',
+      providerTemplateName: 'loyalty_welcome_fr_meta',
+      providerTemplateLocale: 'fr_FR',
+      providerVariables: ['client_name', 'business_name', 'program_name', 'balance', 'target', 'reward_title'],
+    });
+
+    // No consent -> no outbox row.
+    const noConsent = await joinOk(code, { phone: '22111111' });
+    expect(noConsent.token).toBeTruthy();
+    const noConsentRows = db.query<any>(
+      `SELECT * FROM loyalty_notification_outbox WHERE business_id = ? AND customer_id = ?`,
+      alice.businessId,
+      db.query<any>(
+        'SELECT id FROM retention_customers WHERE business_id = ? AND phone_e164 = ?',
+        alice.businessId,
+        '+21622111111',
+      )[0].id,
+    );
+    expect(noConsentRows).toHaveLength(0);
+
+    // Consent -> welcome row queued immediately.
+    const joined = await joinOk(code, { phone: '22123456', whatsappConsent: true, locale: 'fr' });
+    const rows = db.query<any>(
+      `SELECT * FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      joined.card.id,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: 'loyalty_welcome',
+      locale: 'fr',
+      status: 'queued',
+      attempt_count: 0,
+      due_at: FIXED_NOW,
+    });
+
+    vi.useRealTimers();
+    const meta = stubMetaOk('wamid.welcome.1');
+    const report = await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(report).toMatchObject({ sent: 1, retried: 0, failed: 0, suppressed: 0, skipped: 0 });
+    expect(meta).toHaveBeenCalledTimes(1);
+    const call = metaCall(meta);
+    expect(call.url).toContain('/111222333444555/messages');
+    expect(call.body).toMatchObject({
+      to: '+21622123456',
+      type: 'template',
+      template: {
+        name: 'loyalty_welcome_fr_meta',
+        language: { code: 'fr_FR' },
+      },
+    });
+    expect(call.body.template.components[0].parameters.map((p: any) => p.text)).toEqual([
+      'Amira',
+      'Alice Beauty',
+      'Carte Café',
+      '0',
+      '3',
+      'Un café offert',
+    ]);
+
+    const sentRow = db.query<any>(
+      `SELECT * FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      joined.card.id,
+    )[0];
+    expect(sentRow).toMatchObject({
+      status: 'accepted',
+      provider_message_id: 'wamid.welcome.1',
+      sent_at: FIXED_NOW,
+      attempt_count: 1,
+    });
+
+    // A second run does not resend.
+    const secondReport = await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(secondReport.sent).toBe(0);
+    expect(meta).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to environment template names, skips rows without a template name and honours due_at for reminders', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 30,
+    });
+    const { token, cardId } = await joinAndCredit(code, 2, {
+      phone: '22123456',
+      whatsappConsent: true,
+    });
+
+    const rows = db.query<any>(
+      `SELECT * FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ? ORDER BY kind`,
+      alice.businessId,
+      cardId,
+    );
+    expect(rows.map((row) => row.kind)).toEqual([
+      'loyalty_reward_expiring',
+      'loyalty_reward_ready',
+      'loyalty_welcome',
+    ]);
+    const readyRow = rows.find((row) => row.kind === 'loyalty_reward_ready');
+    const expiringRow = rows.find((row) => row.kind === 'loyalty_reward_expiring');
+    expect(readyRow.due_at).toBe(FIXED_NOW);
+    expect(expiringRow.due_at).toBe('2026-04-06T10:00:00.000Z');
+    expect(expiringRow.status).toBe('queued');
+
+    vi.useRealTimers();
+    // No provider template name configured anywhere -> skipped, remains queued.
+    const meta = stubMetaOk();
+    // Only the welcome and reward-ready rows are due now; the expiring
+    // reminder is scheduled for later (due_at).
+    const skipped = await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(skipped).toMatchObject({ sent: 0, skipped: 2 });
+    expect(meta).not.toHaveBeenCalled();
+    const skippedRows = db.query<any>(
+      `SELECT * FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?
+       AND kind IN ('loyalty_welcome', 'loyalty_reward_ready')`,
+      alice.businessId,
+      cardId,
+    );
+    expect(skippedRows).toHaveLength(2);
+    for (const row of skippedRows) {
+      expect(row.status).toBe('queued');
+      expect(row.last_error).toBe('template_name_missing');
+      expect(row.next_attempt_at).toBe('2026-03-10T11:00:00.000Z');
+    }
+
+    // Env fallback works and due_at still gates the expiring reminder. The
+    // welcome row keeps skipping (no fallback configured for welcome).
+    (env as any).LOYALTY_WHATSAPP_TEMPLATE_READY = 'loyalty_ready_meta';
+    (env as any).LOYALTY_WHATSAPP_TEMPLATE_EXPIRING = 'loyalty_expiring_meta';
+    const readyRun = await runLoyaltyNotifications(env, new Date('2026-03-10T11:00:01.000Z'));
+    expect(readyRun).toMatchObject({ sent: 1, skipped: 1 });
+    expect(metaCall(meta, 0).body.template.name).toBe('loyalty_ready_meta');
+    const expiringStillQueued = db.query<any>(
+      `SELECT status FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ? AND kind = 'loyalty_reward_expiring'`,
+      alice.businessId,
+      cardId,
+    )[0];
+    expect(expiringStillQueued.status).toBe('queued');
+
+    const expiringRun = await runLoyaltyNotifications(env, new Date('2026-04-06T10:00:01.000Z'));
+    expect(expiringRun).toMatchObject({ sent: 1, skipped: 1 });
+    expect(metaCall(meta, 1).body.template.name).toBe('loyalty_expiring_meta');
+    expect(metaCall(meta, 1).body.template.components[0].parameters.map((p: any) => p.text)).toEqual([
+      'Amira',
+      'Alice Beauty',
+      'Un café offert',
+      '2026-04-09',
+    ]);
+  });
+
+  it('does not enqueue a separate expiring reminder for short reward expiries', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 1,
+    });
+    const { cardId } = await joinAndCredit(code, 2, {
+      phone: '22123456',
+      whatsappConsent: true,
+    });
+    const rows = db.query<any>(
+      `SELECT kind FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      cardId,
+    );
+    expect(rows.map((row) => row.kind)).toEqual(['loyalty_reward_ready', 'loyalty_welcome']);
+  });
+
+  it('suppresses notifications for revoked consent/do-not-contact and handles auth failures terminally', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    await api('/templates/loyalty_welcome/fr', 'PUT', {
+      body: 'Bonjour {{client_name}}',
+      providerTemplateName: 'loyalty_welcome_fr_meta',
+      providerTemplateLocale: 'fr',
+    });
+    const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10 });
+    const first = await joinOk(code, { phone: '22123456', whatsappConsent: true });
+    const second = await joinOk(code, { phone: '25123456', whatsappConsent: true });
+
+    // Revoke consent for first customer, set do-not-contact for second.
+    db.prepare(
+      `UPDATE retention_customer_consents SET status = 'revoked'
+       WHERE business_id = ? AND customer_id = (SELECT id FROM retention_customers WHERE business_id = ? AND phone_e164 = ?)`,
+    )
+      .bind(alice.businessId, alice.businessId, '+21622123456')
+      .run();
+    db.prepare(
+      `UPDATE retention_customers SET do_not_contact_at = ?
+       WHERE business_id = ? AND phone_e164 = ?`,
+    )
+      .bind(FIXED_NOW, alice.businessId, '+21625123456')
+      .run();
+
+    const meta = stubMetaOk();
+    const report = await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(report).toMatchObject({ sent: 0, suppressed: 2 });
+    expect(first.card.id).not.toBe(second.card.id);
+    expect(meta).not.toHaveBeenCalled();
+    const rows = db.query<any>(
+      `SELECT customer_id, status, last_error FROM loyalty_notification_outbox
+       WHERE business_id = ? ORDER BY last_error`,
+      alice.businessId,
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.status === 'suppressed')).toBe(true);
+    expect(rows.map((row) => row.last_error).sort()).toEqual(['consent_revoked', 'do_not_contact']);
+    expect(rows.find((r) => r.last_error === 'do_not_contact')).toBeTruthy();
+
+    // A third customer with consent: Meta auth failure is terminal, no retry.
+    const third = await joinOk(code, { phone: '27123456', whatsappConsent: true });
+    expect(third.created).toBe(true);
+    const authMock = vi.fn(async () =>
+      new Response(JSON.stringify({ error: { message: 'Invalid token' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', authMock);
+    const authReport = await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(authReport).toMatchObject({ sent: 0, failed: 1, retried: 0 });
+    const failedRow = db.query<any>(
+      `SELECT status, last_error, failed_at FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      third.card.id,
+    )[0];
+    expect(failedRow.status).toBe('failed');
+    expect(failedRow.last_error).toContain('auth');
+    expect(failedRow.failed_at).toBeTruthy();
+    expect(first.token).not.toBe(second.token);
+  });
+
+  it('records webhook delivery receipts monotonically and suppresses outbox rows on inbound opt-out', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    await api('/templates/loyalty_welcome/fr', 'PUT', {
+      body: 'Bonjour {{client_name}}',
+      providerTemplateName: 'loyalty_welcome_fr_meta',
+      providerTemplateLocale: 'fr',
+    });
+    const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10 });
+    const joined = await joinOk(code, { phone: '22123456', whatsappConsent: true });
+
+    vi.useRealTimers();
+    const meta = stubMetaOk('wamid.loyalty.deliver');
+    await runLoyaltyNotifications(env, new Date(FIXED_NOW));
+    expect(meta).toHaveBeenCalledTimes(1);
+    const outboxId = db.query<any>(
+      `SELECT id FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      joined.card.id,
+    )[0].id as string;
+
+    // Delivered then read keeps delivered; failed after delivered is terminal.
+    let response = await handleWebhookRoute(
+      signedEventRequest(statusPayload([{ id: 'wamid.loyalty.deliver', status: 'delivered' }]), 'meta-app-secret.test'),
+      env,
+    );
+    expect(response.status).toBe(200);
+    let row = db.query<any>('SELECT * FROM loyalty_notification_outbox WHERE id = ?', outboxId)[0];
+    expect(row.status).toBe('delivered');
+    expect(row.delivered_at).toBeTruthy();
+    const deliveredAt = row.delivered_at;
+
+    response = await handleWebhookRoute(
+      signedEventRequest(statusPayload([{ id: 'wamid.loyalty.deliver', status: 'read' }]), 'meta-app-secret.test'),
+      env,
+    );
+    expect(response.status).toBe(200);
+    row = db.query<any>('SELECT * FROM loyalty_notification_outbox WHERE id = ?', outboxId)[0];
+    expect(row.status).toBe('delivered');
+    expect(row.delivered_at).toBe(deliveredAt);
+
+    // A queued welcome row for another customer gets suppressed on STOP.
+    const other = await joinOk(code, { phone: '25123456', whatsappConsent: true, locale: 'fr' });
+    const queuedBefore = db.query<any>(
+      `SELECT status FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      other.card.id,
+    )[0];
+    expect(queuedBefore.status).toBe('queued');
+
+    const inbound = inboundPayload([
+      { id: 'wamid.inbound.1', from: '21625123456', timestamp: '1773136800', type: 'text', text: { body: 'STOP' } },
+    ]);
+    response = await handleWebhookRoute(signedEventRequest(inbound, 'meta-app-secret.test'), env);
+    expect(response.status).toBe(200);
+    const otherCustomer = db.query<any>(
+      `SELECT id, do_not_contact_at FROM retention_customers WHERE business_id = ? AND phone_e164 = ?`,
+      alice.businessId,
+      '+21625123456',
+    )[0];
+    expect(otherCustomer.do_not_contact_at).toBeTruthy();
+    const consent = db.query<any>(
+      `SELECT status FROM retention_customer_consents WHERE business_id = ? AND customer_id = ?`,
+      alice.businessId,
+      otherCustomer.id,
+    )[0];
+    expect(consent.status).toBe('revoked');
+    const suppressedRow = db.query<any>(
+      `SELECT status, last_error FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
+      alice.businessId,
+      other.card.id,
+    )[0];
+    expect(suppressedRow).toMatchObject({ status: 'suppressed', last_error: 'opted_out' });
+
+    // Unknown wamid receipt is ignored safely.
+    response = await handleWebhookRoute(
+      signedEventRequest(statusPayload([{ id: 'wamid.unknown', status: 'delivered' }]), 'meta-app-secret.test'),
+      env,
+    );
+    expect(response.status).toBe(200);
+  });
+});
+
+describe('loyalty reconcile and retention integration', () => {
+  it('reconciles lapsed rewards and codes idempotently and updates KPIs', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 1,
+      redemptionTtlMinutes: 5,
+    });
+    const { token, cardId } = await joinAndCredit(code, 2, { whatsappConsent: false });
+    const issued = await readBody(await publicApi(code, 'redemption', 'POST', { token }));
+
+    // After 5 minutes the code expires but the reward is still valid.
+    const beforeRewardExpiry = await reconcileLoyalty(env, new Date('2026-03-10T10:06:00.000Z'));
+    expect(beforeRewardExpiry).toEqual({ expiredCards: 0, expiredCodes: 1 });
+    const codeRow = db.query<any>(
+      'SELECT status FROM loyalty_redemptions WHERE business_id = ? AND card_id = ?',
+      alice.businessId,
+      cardId,
+    )[0];
+    expect(codeRow.status).toBe('expired');
+    expect(db.query<any>('SELECT status FROM loyalty_cards WHERE id = ?', cardId)[0].status).toBe('reward_ready');
+
+    // After the reward expiry the reconciler resets the card and writes an event.
+    const afterRewardExpiry = await reconcileLoyalty(env, new Date('2026-03-11T10:00:01.000Z'));
+    expect(afterRewardExpiry).toEqual({ expiredCards: 1, expiredCodes: 0 });
+    const cardRow = db.query<any>('SELECT * FROM loyalty_cards WHERE id = ?', cardId)[0];
+    expect(cardRow).toMatchObject({
+      balance: 0,
+      lifetime_stamps: 2,
+      status: 'active',
+      reward_unlocked_at: null,
+      reward_expires_at: null,
+    });
+    expect(
+      db.query<any>(
+        `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'expire'`,
+        alice.businessId,
+        cardId,
+      ),
+    ).toHaveLength(1);
+
+    // Second run is a no-op.
+    expect(await reconcileLoyalty(env, new Date('2026-03-11T10:00:02.000Z'))).toEqual({
+      expiredCards: 0,
+      expiredCodes: 0,
+    });
+    expect(issued.code).toBeTruthy();
+    const kpis = await readBody(await api('/kpis'));
+    expect(kpis.kpis.rewardsExpired).toBe(1);
+    expect(kpis.kpis.rewardReadyCards).toBe(0);
+  });
+
+  it('records a retention visit and opens a win-back cycle when a service is linked', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    const serviceRes = await retentionApi('/services', 'POST', {
+      name: 'Coupe',
+      cycleDays: 21,
+      reminderLeadDays: 5,
+      defaultPriceMillimes: 50000,
+    });
+    expect(serviceRes.status).toBe(201);
+    const service = (await readBody(serviceRes)).service;
+
+    await api('/program');
+    const program = await setProgram({
+      retentionServiceId: service.id,
+      targetStamps: 8,
+      creditLimit: 10,
+      creditPeriod: 'day',
+    });
+    expect(program.retentionServiceId).toBe(service.id);
+    const { code } = await setupPublic({
+      retentionServiceId: service.id,
+      targetStamps: 8,
+      creditLimit: 10,
+      creditPeriod: 'day',
+    });
+
+    const joined = await joinOk(code);
+    const first = await credit(code, joined.token, { requestId: 'ret-visit-1' });
+    expect(first.response.status).toBe(200);
+    const earnEvent = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'earn'`,
+      alice.businessId,
+      joined.card.id,
+    )[0];
+
+    const joinedCardRow = db.query<any>(
+      'SELECT customer_id FROM loyalty_cards WHERE id = ?',
+      joined.card.id,
+    )[0];
+    const visits = db.query<any>(
+      `SELECT * FROM retention_visits WHERE business_id = ? AND customer_id = ?`,
+      alice.businessId,
+      joinedCardRow.customer_id,
+    );
+    expect(visits).toHaveLength(1);
+    expect(visits[0]).toMatchObject({
+      service_id: service.id,
+      source: 'api',
+      request_id: `loyalty:${earnEvent.id}`,
+    });
+    expect(visits[0].status).toBe('active');
+    expect(visits[0].currency).toBe('TND');
+
+    const cycles = db.query<any>(
+      `SELECT * FROM retention_cycles WHERE business_id = ? AND source_visit_id = ?`,
+      alice.businessId,
+      visits[0].id,
+    );
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0]).toMatchObject({
+      service_id: service.id,
+      status: 'pending',
+    });
+    const customer = db.query<any>(
+      `SELECT next_contact_after FROM retention_customers WHERE business_id = ? AND phone_e164 = ?`,
+      alice.businessId,
+      '+21622123456',
+    )[0];
+    expect(customer.next_contact_after).toBe('2026-03-17T10:00:00.000Z');
+
+    // Second stamp next day adds a visit but reuses the open cycle.
+    vi.setSystemTime(new Date('2026-03-11T10:00:00.000Z'));
+    const second = await credit(code, joined.token, { requestId: 'ret-visit-2' });
+    expect(second.response.status).toBe(200);
+    const visitsAfter = db.query<any>(
+      `SELECT * FROM retention_visits WHERE business_id = ? AND service_id = ?`,
+      alice.businessId,
+      service.id,
+    );
+    expect(visitsAfter).toHaveLength(2);
+    const cyclesAfter = db.query<any>(
+      `SELECT * FROM retention_cycles WHERE business_id = ? AND service_id = ?`,
+      alice.businessId,
+      service.id,
+    );
+    expect(cyclesAfter).toHaveLength(1);
+  });
+});
+
+describe('loyalty migration 0059 parity and additivity', () => {
+  it('applies cleanly to a pre-0059 schema, preserves existing data and matches schema.sql DDL', () => {
+    const nodeRequire = createRequire(import.meta.url);
+    const { DatabaseSync } = nodeRequire('node:sqlite') as {
+      DatabaseSync: new (path: string) => {
+        exec(sql: string): void;
+        prepare(sql: string): {
+          get(...params: unknown[]): unknown;
+          all(...params: unknown[]): unknown[];
+          run(...params: unknown[]): unknown;
+        };
+        close(): void;
+      };
+    };
+    const here = dirname(fileURLToPath(import.meta.url));
+    const schemaPath = resolve(here, '../db/schema.sql');
+    const migrationPath = resolve(here, '../../migrations/0059_loyalty.sql');
+    const schemaSql = readFileSync(schemaPath, 'utf8');
+    const migrationSql = readFileSync(migrationPath, 'utf8');
+    const marker = '-- QR Loyalty';
+    const markerIndex = schemaSql.indexOf(marker);
+    expect(markerIndex).toBeGreaterThan(0);
+    const preLoyaltySchema = schemaSql.slice(0, markerIndex);
+
+    const migrated = new DatabaseSync(':memory:');
+    migrated.exec(preLoyaltySchema);
+    migrated.exec(migrationSql);
+    // Seed data before/around migration survives (additive).
+    const now = new Date().toISOString();
+    migrated
+      .prepare(
+        `INSERT INTO businesses (id, name, slug, timezone, created_at, updated_at)
+         VALUES ('biz-1', 'Shop', 'shop', 'UTC', ?, ?)`,
+      )
+      .run(now, now);
+    migrated
+      .prepare(
+        `INSERT INTO retention_customers (id, business_id, full_name, phone_e164, created_at, updated_at)
+         VALUES ('cust-1', 'biz-1', 'Amira', '+21622123456', ?, ?)`,
+      )
+      .run(now, now);
+    migrated.exec(migrationSql); // idempotent re-apply
+    expect(
+      migrated.prepare('SELECT full_name FROM retention_customers WHERE id = ?').get('cust-1'),
+    ).toMatchObject({ full_name: 'Amira' });
+
+    const full = new DatabaseSync(':memory:');
+    full.exec(schemaSql);
+
+    const objectSql = (handle: any, filter: 'loyalty' | 'all') => {
+      const where =
+        filter === 'loyalty'
+          ? `WHERE name LIKE 'loyalty_%' OR tbl_name LIKE 'loyalty_%'`
+          : '';
+      return handle
+        .prepare(`SELECT type, name, tbl_name FROM sqlite_master ${where} ORDER BY type, name`)
+        .all();
+    };
+    const migrationNames = objectSql(migrated, 'loyalty') as any[];
+    const schemaNames = objectSql(full, 'loyalty') as any[];
+    expect(migrationNames.length).toBeGreaterThan(15);
+    expect(schemaNames).toEqual(migrationNames);
+
+    const tableNames = (migrationNames as any[])
+      .filter((row) => row.type === 'table')
+      .map((row) => row.name) as string[];
+    expect(tableNames).toEqual([
+      'loyalty_cards',
+      'loyalty_events',
+      'loyalty_notification_outbox',
+      'loyalty_programs',
+      'loyalty_qr_codes',
+      'loyalty_redemptions',
+    ]);
+    for (const table of tableNames) {
+      const migratedColumns = migrated
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((col: any) => `${col.name}:${col.type}:${col.notnull}:${col.dflt_value ?? ''}`);
+      const schemaColumns = full
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((col: any) => `${col.name}:${col.type}:${col.notnull}:${col.dflt_value ?? ''}`);
+      expect(migratedColumns, table).toEqual(schemaColumns);
+      const migratedFks = migrated
+        .prepare(`PRAGMA foreign_key_list(${table})`)
+        .all()
+        .map((fk: any) => `${fk.from}->${fk.table}.${fk.to}`);
+      const schemaFks = full
+        .prepare(`PRAGMA foreign_key_list(${table})`)
+        .all()
+        .map((fk: any) => `${fk.from}->${fk.table}.${fk.to}`);
+      expect(migratedFks.sort(), table).toEqual(schemaFks.sort());
+    }
+
+    // Partial unique index for one issued redemption per card exists in both.
+    const issuedIndex = (migrated as any)
+      .prepare(
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_loyalty_redemptions_one_issued_per_card'`,
+      )
+      .get() as any;
+    expect(issuedIndex.sql).toContain('WHERE status = \'issued\'');
+
+    migrated.close();
+    full.close();
+  });
+});

@@ -38,6 +38,7 @@ export const nav = {
   emailMarketing: 'Marketing e-mail',
   myCustomers: 'Mes clients',
   retention: 'Fidélisation',
+  loyalty: 'Carte de fidélité',
   coupons: 'Coupons',
   settings: 'Paramètres',
   billing: 'Facturation',

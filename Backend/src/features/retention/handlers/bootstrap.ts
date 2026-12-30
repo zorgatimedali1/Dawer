@@ -14,7 +14,7 @@ export async function handleBootstrap(env: Env, context: TenantContext): Promise
       .all<ServiceRow>(),
     env.DB.prepare(
       `SELECT * FROM retention_templates
-       WHERE business_id = ? AND channel = 'manual_whatsapp' AND active = 1
+       WHERE business_id = ? AND key = 'winback' AND channel = 'manual_whatsapp' AND active = 1
        ORDER BY locale ASC, key ASC, variant_key ASC`,
     )
       .bind(context.businessId)

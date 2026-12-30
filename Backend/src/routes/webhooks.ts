@@ -299,6 +299,64 @@ async function recordRetentionStatuses(env: Env, events: NormalizedStatus[]): Pr
   for (const part of chunk(writes, WRITE_CHUNK_SIZE)) await env.DB.batch(part);
 }
 
+/**
+ * Mirrors Meta delivery receipts onto loyalty outbox rows. Same monotonic
+ * rules as retention: accepted < delivered < failed, failed terminal.
+ */
+async function recordLoyaltyStatuses(env: Env, events: NormalizedStatus[]): Promise<void> {
+  if (events.length === 0) return;
+  const now = new Date().toISOString();
+  const rowsByWamid = new Map<string, Array<{ id: string; status: string }>>();
+
+  for (const ids of chunk(events.map((event) => event.wamid), IN_CHUNK_SIZE)) {
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = await env.DB.prepare(
+      `SELECT id, provider_message_id, status
+       FROM loyalty_notification_outbox
+       WHERE provider_message_id IN (${placeholders})`,
+    )
+      .bind(...ids)
+      .all<{ id: string; provider_message_id: string; status: string }>();
+    for (const row of rows.results ?? []) {
+      const list = rowsByWamid.get(row.provider_message_id) ?? [];
+      list.push({ id: row.id, status: row.status });
+      rowsByWamid.set(row.provider_message_id, list);
+    }
+  }
+
+  const writes: D1PreparedStatement[] = [];
+  for (const event of events) {
+    const rows = rowsByWamid.get(event.wamid);
+    if (!rows || rows.length === 0) continue;
+    for (const row of rows) {
+      if (event.status === 'delivered' || event.status === 'read') {
+        if (row.status !== 'accepted' && row.status !== 'delivered') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE loyalty_notification_outbox
+             SET status = 'delivered', delivered_at = COALESCE(delivered_at, ?), updated_at = ?
+             WHERE id = ? AND status IN ('accepted', 'delivered')`,
+          ).bind(now, now, row.id),
+        );
+        continue;
+      }
+      if (event.status === 'failed') {
+        if (row.status !== 'accepted' && row.status !== 'delivered') continue;
+        writes.push(
+          env.DB.prepare(
+            `UPDATE loyalty_notification_outbox
+             SET status = 'failed', failed_at = COALESCE(failed_at, ?),
+                 last_error = ?, updated_at = ?
+             WHERE id = ? AND status IN ('accepted', 'delivered')`,
+          ).bind(now, event.errorCode ?? 'webhook_failed', now, row.id),
+        );
+      }
+    }
+  }
+
+  for (const part of chunk(writes, WRITE_CHUNK_SIZE)) await env.DB.batch(part);
+}
+
 type InboundMessage = {
   id?: string;
   from?: string;
@@ -456,6 +514,13 @@ async function recordRetentionInbound(env: Env, payload: WebhookPayload): Promis
            WHERE business_id = ? AND customer_id = ? AND channel = 'whatsapp'
              AND kind = 'reminder' AND status IN ('queued', 'retry_wait')`,
         ).bind(now, businessId, customerId),
+        env.DB.prepare(
+          `UPDATE loyalty_notification_outbox
+           SET status = 'suppressed', last_error = 'opted_out',
+               lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL,
+               updated_at = ?
+           WHERE business_id = ? AND customer_id = ? AND status IN ('queued', 'retry_wait')`,
+        ).bind(now, businessId, customerId),
       ];
 
       if (cycle) {
@@ -536,6 +601,7 @@ async function handleEvents(request: Request, env: Env): Promise<Response> {
     const campaignIds = await recordWebhookStatuses(env, payload);
     if (campaignIds.size > 0) await rollupDeliveryCounts(env, campaignIds);
     await recordRetentionStatuses(env, events);
+    await recordLoyaltyStatuses(env, events);
   }
 
   if (counts.messages > 0) {

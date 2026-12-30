@@ -11,6 +11,7 @@ import { accessFromSubscriptionRow, readStarterPlan, type BusinessAccess } from 
 import { markAnalyticsDirtySafe } from '../lib/analytics-cache';
 import { invalidateWheelRewardsCache, readWheelRewardsCache, writeWheelRewardsCache } from '../lib/wheel-rewards-cache';
 import { handlePublicLogoRoute, handlePublicWheelLogoRoute, businessWheelLogoPath } from './settings';
+import { handleLoyaltyPublicRoute } from '../features/loyalty/handlers/public';
 import type { Env } from '../types';
 
 /** Campaign + business branding + subscription/plan columns from the shared fetch. */
@@ -255,6 +256,13 @@ async function insertCustomerWithinQuota(
 
 export async function handlePublicCampaignRoute(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+
+  // QR Loyalty public journey. Every response inside sets Cache-Control:
+  // no-store so the shared 30s public GET cache never stores tokenized card
+  // state or one visitor's scan result for the next one.
+  if (url.pathname === '/api/public/loyalty' || url.pathname.startsWith('/api/public/loyalty/')) {
+    return await handleLoyaltyPublicRoute(request, env);
+  }
 
   if (/^\/api\/public\/businesses\/[^/]+\/logo$/.test(url.pathname)) {
     return await handlePublicLogoRoute(request, env);

@@ -1,0 +1,605 @@
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Copy,
+  MapPin,
+  Pencil,
+  Plus,
+  Power,
+  PowerOff,
+  QrCode,
+  RefreshCw,
+  ScanLine,
+  Users,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Modal } from '@/components/ui/modal';
+import { SkeletonCard } from '@/components/ui/skeleton';
+import type { ToastItem } from '@/components/ui/toast';
+import { cn } from '@/lib/cn';
+import { loyaltyApi } from '../api';
+import { interpolate, type LoyaltyCopy } from '../copy';
+import { errorText, publicCardUrl } from '../format';
+import type {
+  DesignData,
+  LoyaltyBusiness,
+  LoyaltyProgram,
+  QrCodeItem,
+} from '../types';
+import { ConfirmModal } from './ConfirmModal';
+import { PosterStudio } from './PosterStudio';
+
+export interface QrPosterTabProps {
+  program: LoyaltyProgram;
+  business: LoyaltyBusiness;
+  canManage: boolean;
+  design: DesignData;
+  copy: LoyaltyCopy;
+  toast: (item: Omit<ToastItem, 'id'>) => void;
+  refreshToken: number;
+}
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    const copied = document.execCommand('copy');
+    if (!copied) throw new Error('Copy command failed.');
+  } finally {
+    textarea.remove();
+  }
+}
+
+function qrName(qr: QrCodeItem, copy: LoyaltyCopy): string {
+  return qr.label?.trim() || interpolate(copy.qr.defaultQrName, { code: qr.publicCode });
+}
+
+export function QrPosterTab({
+  program,
+  business,
+  canManage,
+  design,
+  copy,
+  toast,
+  refreshToken,
+}: QrPosterTabProps) {
+  const baseId = useId();
+  const [qrCodes, setQrCodes] = useState<QrCodeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [newLabel, setNewLabel] = useState('');
+  const [newLocation, setNewLocation] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const [editing, setEditing] = useState<QrCodeItem | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editActive, setEditActive] = useState(true);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const [deactivateTarget, setDeactivateTarget] = useState<QrCodeItem | null>(null);
+  const [deactivateBusy, setDeactivateBusy] = useState(false);
+  const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [reactivatingId, setReactivatingId] = useState<string | null>(null);
+
+  const seq = useRef(0);
+
+  const loadQr = useCallback(async () => {
+    const current = ++seq.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const items = await loyaltyApi.listQr();
+      if (current !== seq.current) return;
+      setQrCodes(items);
+    } catch (cause) {
+      if (current !== seq.current) return;
+      setError(errorText(cause, copy.qr.errorTitle));
+    } finally {
+      if (current === seq.current) setLoading(false);
+    }
+  }, [copy.qr.errorTitle]);
+
+  useEffect(() => {
+    void loadQr();
+  }, [loadQr, refreshToken]);
+
+  const selectedQr =
+    qrCodes.find((item) => item.id === selectedId) ??
+    qrCodes.find((item) => item.active) ??
+    qrCodes[0] ??
+    null;
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canManage || creating) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const created = await loyaltyApi.createQr({
+        label: newLabel.trim() || null,
+        location: newLocation.trim() || null,
+      });
+      setQrCodes((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      setSelectedId(created.id);
+      setNewLabel('');
+      setNewLocation('');
+      toast({
+        title: copy.qr.createSuccess,
+        description: copy.qr.createSuccessDescription,
+        tone: 'success',
+      });
+    } catch (cause) {
+      const message = errorText(cause, copy.qr.createError);
+      setCreateError(message);
+      toast({ title: copy.qr.createError, description: message, tone: 'danger' });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const openEdit = (item: QrCodeItem) => {
+    if (!canManage) return;
+    setEditing(item);
+    setEditLabel(item.label ?? '');
+    setEditLocation(item.location ?? '');
+    setEditActive(item.active);
+    setEditError(null);
+  };
+
+  const closeEdit = () => {
+    if (editSaving) return;
+    setEditing(null);
+    setEditError(null);
+  };
+
+  const handleEditSave = async () => {
+    if (!editing || !canManage || editSaving) return;
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      const updated = await loyaltyApi.updateQr(editing.id, {
+        label: editLabel.trim() || null,
+        location: editLocation.trim() || null,
+        active: editActive,
+      });
+      setQrCodes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setEditing(null);
+      toast({ title: copy.qr.editSuccess, tone: 'success' });
+    } catch (cause) {
+      const message = errorText(cause, copy.qr.editError);
+      setEditError(message);
+      toast({ title: copy.qr.editError, description: message, tone: 'danger' });
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleDeactivate = async () => {
+    if (!deactivateTarget || deactivateBusy) return;
+    setDeactivateBusy(true);
+    setDeactivateError(null);
+    try {
+      const updated = await loyaltyApi.deactivateQr(deactivateTarget.id);
+      setQrCodes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setDeactivateTarget(null);
+      toast({ title: copy.qr.deactivateSuccess, tone: 'success' });
+    } catch (cause) {
+      const message = errorText(cause, copy.qr.deactivateError);
+      setDeactivateError(message);
+      toast({ title: copy.qr.deactivateError, description: message, tone: 'danger' });
+    } finally {
+      setDeactivateBusy(false);
+    }
+  };
+
+  const handleReactivate = async (item: QrCodeItem) => {
+    if (!canManage || reactivatingId) return;
+    setReactivatingId(item.id);
+    try {
+      const updated = await loyaltyApi.updateQr(item.id, { active: true });
+      setQrCodes((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      toast({ title: copy.qr.reactivateSuccess, tone: 'success' });
+    } catch (cause) {
+      toast({
+        title: copy.qr.reactivateError,
+        description: errorText(cause, copy.qr.reactivateError),
+        tone: 'danger',
+      });
+    } finally {
+      setReactivatingId(null);
+    }
+  };
+
+  const handleCopy = async (item: QrCodeItem) => {
+    const url = publicCardUrl(item.publicCode);
+    try {
+      await copyTextToClipboard(url);
+      toast({
+        title: copy.common.copiedTitle,
+        description: copy.qr.copiedDescription,
+        tone: 'success',
+      });
+    } catch {
+      toast({
+        title: copy.common.copyErrorTitle,
+        description: copy.qr.copyErrorDescription,
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleRefreshList = () => {
+    void loadQr();
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
+              {copy.qr.title}
+            </h2>
+            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-ink-muted">
+              {copy.qr.description}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleRefreshList}
+            loading={loading && qrCodes.length > 0}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            {copy.common.refresh}
+          </Button>
+        </div>
+
+        {!canManage ? (
+          <div className="rounded-lg border border-line bg-surface-2/70 px-3.5 py-3 text-[13px] leading-relaxed text-ink-muted">
+            {copy.qr.readOnlyNotice}
+          </div>
+        ) : null}
+      </div>
+
+      {canManage ? (
+        <Card className="p-5 sm:p-6">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-[14px] font-semibold text-ink">{copy.qr.createTitle}</h3>
+            <p className="text-[13px] leading-relaxed text-ink-muted">{copy.qr.createDescription}</p>
+          </div>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={(event) => void handleCreate(event)}>
+            {createError ? (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-danger-600/30 bg-danger-50 px-3 py-2.5 text-[13px] leading-snug text-danger-800 dark:bg-danger-900/25 dark:text-danger-200"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <span className="min-w-0 break-words">{createError}</span>
+              </p>
+            ) : null}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label={copy.qr.labelLabel} htmlFor={`${baseId}-new-label`}>
+                <Input
+                  id={`${baseId}-new-label`}
+                  value={newLabel}
+                  onChange={(event) => setNewLabel(event.target.value)}
+                  placeholder={copy.qr.labelPlaceholder}
+                  maxLength={80}
+                  disabled={creating}
+                />
+              </Field>
+              <Field label={copy.qr.locationLabel} htmlFor={`${baseId}-new-location`}>
+                <Input
+                  id={`${baseId}-new-location`}
+                  value={newLocation}
+                  onChange={(event) => setNewLocation(event.target.value)}
+                  placeholder={copy.qr.locationPlaceholder}
+                  maxLength={120}
+                  disabled={creating}
+                />
+              </Field>
+            </div>
+            <div>
+              <Button type="submit" variant="primary" size="sm" loading={creating} disabled={creating}>
+                <Plus className="h-4 w-4" aria-hidden />
+                {creating ? copy.qr.creating : copy.qr.create}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : null}
+
+      <section className="flex flex-col gap-3" aria-label={copy.qr.listTitle}>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-[14px] font-semibold text-ink">{copy.qr.listTitle}</h3>
+          <span className="text-[12.5px] text-ink-subtle">
+            {interpolate(copy.qr.listCount, { count: qrCodes.length })}
+          </span>
+        </div>
+
+        {error ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-600/30 bg-warning-50 px-3.5 py-3 text-[13px] text-warning-800 dark:bg-warning-900/25 dark:text-warning-200"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">{error}</span>
+            </span>
+            <Button type="button" variant="outline" size="xs" onClick={handleRefreshList}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              {copy.common.retry}
+            </Button>
+          </div>
+        ) : null}
+
+        {loading && qrCodes.length === 0 ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" aria-busy="true">
+            <SkeletonCard />
+            <SkeletonCard />
+          </div>
+        ) : qrCodes.length === 0 && !error ? (
+          <Card>
+            <EmptyState
+              icon={QrCode}
+              title={copy.qr.emptyTitle}
+              description={copy.qr.emptyDescription}
+              size="sm"
+            />
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {qrCodes.map((item) => {
+              const name = qrName(item, copy);
+              const url = publicCardUrl(item.publicCode);
+              const selected = selectedQr?.id === item.id;
+              return (
+                <Card
+                  key={item.id}
+                  className={cn(
+                    'flex min-w-0 flex-col gap-3 p-4 sm:p-5',
+                    selected && 'border-accent/70 shadow-glow-sm',
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="truncate text-[14px] font-semibold text-ink">{name}</h4>
+                        {selected ? (
+                          <Badge size="sm" tone="brand">
+                            {copy.qr.selectedForPoster}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {item.location ? (
+                        <p className="mt-1 flex items-center gap-1 text-[12.5px] text-ink-muted">
+                          <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <span className="min-w-0 break-words">{item.location}</span>
+                        </p>
+                      ) : null}
+                    </div>
+                    <Badge size="sm" tone={item.active ? 'success' : 'neutral'} dot>
+                      {item.active ? copy.qr.active : copy.qr.inactive}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1">
+                      <ScanLine className="h-3.5 w-3.5" aria-hidden />
+                      {interpolate(copy.qr.statsScans, { count: item.scanCount })}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="h-3.5 w-3.5" aria-hidden />
+                      {interpolate(copy.qr.statsJoins, { count: item.joinCount })}
+                    </span>
+                    <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-subtle">
+                      {copy.qr.publicCode}: {item.publicCode}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-2/50 px-3 py-2">
+                    <span className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-ink-muted">
+                      {url}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => void handleCopy(item)}
+                      aria-label={interpolate(copy.qr.copyAria, { code: item.publicCode })}
+                      title={copy.qr.copyLink}
+                    >
+                      <Copy className="h-4 w-4" aria-hidden />
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                    <Button
+                      type="button"
+                      variant={selected ? 'subtle' : 'outline'}
+                      size="xs"
+                      onClick={() => setSelectedId(item.id)}
+                      aria-pressed={selected}
+                      aria-label={interpolate(copy.qr.viewAria, { name })}
+                    >
+                      <QrCode className="h-3.5 w-3.5" aria-hidden />
+                      {copy.qr.showPoster}
+                    </Button>
+                    {canManage ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => openEdit(item)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden />
+                          {copy.qr.edit}
+                        </Button>
+                        {item.active ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              setDeactivateTarget(item);
+                              setDeactivateError(null);
+                            }}
+                          >
+                            <PowerOff className="h-3.5 w-3.5" aria-hidden />
+                            {copy.qr.deactivate}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            loading={reactivatingId === item.id}
+                            onClick={() => void handleReactivate(item)}
+                          >
+                            <Power className="h-3.5 w-3.5" aria-hidden />
+                            {copy.qr.reactivate}
+                          </Button>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <PosterStudio
+        program={program}
+        business={business}
+        qr={selectedQr}
+        templates={design.posterTemplates}
+        themes={design.themes}
+        copy={copy}
+        toast={toast}
+      />
+
+      <Modal
+        open={editing !== null}
+        onClose={closeEdit}
+        title={copy.qr.editTitle}
+        size="sm"
+        closeOnBackdrop={!editSaving}
+        footer={
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={closeEdit} disabled={editSaving}>
+              {copy.common.cancel}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => void handleEditSave()}
+              loading={editSaving}
+              disabled={editSaving || !editing}
+            >
+              {editSaving ? copy.qr.editSaving : copy.qr.editSave}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {editError ? (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-danger-600/30 bg-danger-50 px-3 py-2.5 text-[13px] leading-snug text-danger-800 dark:bg-danger-900/25 dark:text-danger-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">{editError}</span>
+            </p>
+          ) : null}
+          <Field label={copy.qr.labelLabel} htmlFor={`${baseId}-edit-label`}>
+            <Input
+              id={`${baseId}-edit-label`}
+              value={editLabel}
+              onChange={(event) => setEditLabel(event.target.value)}
+              placeholder={copy.qr.labelPlaceholder}
+              maxLength={80}
+              disabled={editSaving}
+            />
+          </Field>
+          <Field label={copy.qr.locationLabel} htmlFor={`${baseId}-edit-location`}>
+            <Input
+              id={`${baseId}-edit-location`}
+              value={editLocation}
+              onChange={(event) => setEditLocation(event.target.value)}
+              placeholder={copy.qr.locationPlaceholder}
+              maxLength={120}
+              disabled={editSaving}
+            />
+          </Field>
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-surface-2/40 px-3.5 py-3">
+            <input
+              type="checkbox"
+              checked={editActive}
+              onChange={(event) => setEditActive(event.target.checked)}
+              disabled={editSaving}
+              className="h-4 w-4 shrink-0 rounded border-line accent-brand-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            />
+            <span className="text-[13px] font-medium text-ink">{copy.qr.activeField}</span>
+          </label>
+        </div>
+      </Modal>
+
+      <ConfirmModal
+        open={deactivateTarget !== null}
+        title={copy.qr.deactivateTitle}
+        description={
+          deactivateTarget
+            ? interpolate(copy.qr.deactivateBody, { name: qrName(deactivateTarget, copy) })
+            : undefined
+        }
+        confirmLabel={copy.qr.deactivateConfirm}
+        cancelLabel={copy.common.cancel}
+        loading={deactivateBusy}
+        onConfirm={() => void handleDeactivate()}
+        onClose={() => {
+          if (!deactivateBusy) {
+            setDeactivateTarget(null);
+            setDeactivateError(null);
+          }
+        }}
+      >
+        {deactivateError ? (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-danger-600/30 bg-danger-50 px-3 py-2.5 text-[13px] leading-snug text-danger-800 dark:bg-danger-900/25 dark:text-danger-200"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{deactivateError}</span>
+          </p>
+        ) : null}
+      </ConfirmModal>
+    </div>
+  );
+}
+
+export default QrPosterTab;

@@ -29,6 +29,9 @@ import { handleWhatsAppWebRoute } from './routes/whatsapp-web';
 import { handleSmsRoute } from './routes/sms';
 import { handleRetentionRoute } from './features/retention';
 import { runRetentionAutomation } from './features/retention/automation/dispatcher';
+import { handleLoyaltyRoute } from './features/loyalty';
+import { runLoyaltyNotifications } from './features/loyalty/automation/outbox';
+import { reconcileLoyalty } from './features/loyalty/automation/reconcile';
 import { handleWebhookRoute } from './routes/webhooks';
 import type { Env } from './types';
 
@@ -241,6 +244,9 @@ app.use('/api/sms', createWorkerRoute(handleSmsRoute, env));
 // Modular retention feature: authenticated inside the handler, tenant derived
 // from the caller's primary business. No public cache.
 app.use('/api/retention', createWorkerRoute(handleRetentionRoute, env));
+// Modular QR loyalty feature: authenticated inside the handler, tenant derived
+// from the caller's primary business. No public cache.
+app.use('/api/loyalty', createWorkerRoute(handleLoyaltyRoute, env));
 app.use('/api/email', createWorkerRoute(handleEmailRoute, env));
 app.use('/api/public', createWorkerRoute(handlePublicCampaignRoute, env, { cacheTtlSeconds: 30 }));
 
@@ -310,6 +316,30 @@ export async function scheduled(
     }
   } catch (error) {
     console.error('Retention automation run failed.', error);
+  }
+
+  // QR loyalty reconciler + WhatsApp outbox dispatcher run isolated: a loyalty
+  // failure must never prevent reconciliation or other cron jobs from running.
+  try {
+    await reconcileLoyalty(scheduledEnv);
+    try {
+      await scheduledEnv.TOKENS.put('health:last_loyalty_reconcile', new Date().toISOString(), heartbeat);
+    } catch (error) {
+      console.error('Loyalty reconcile heartbeat failed.', error);
+    }
+  } catch (error) {
+    console.error('Loyalty reconcile run failed.', error);
+  }
+
+  try {
+    await runLoyaltyNotifications(scheduledEnv);
+    try {
+      await scheduledEnv.TOKENS.put('health:last_loyalty', new Date().toISOString(), heartbeat);
+    } catch (error) {
+      console.error('Loyalty automation heartbeat failed.', error);
+    }
+  } catch (error) {
+    console.error('Loyalty automation run failed.', error);
   }
 }
 

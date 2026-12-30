@@ -61,6 +61,8 @@ const WheelPage = lazyWithRecovery(() => import('./app/dashboard/wheel/page'));
 const WhatsappPage = lazyWithRecovery(() => import('./app/dashboard/whatsapp/page'));
 const SmsPage = lazyWithRecovery(() => import('./app/dashboard/sms/page'));
 const RetentionPage = lazyWithRecovery(() => import('./features/retention/page'));
+const LoyaltyPage = lazyWithRecovery(() => import('./app/dashboard/loyalty/page'));
+const LoyaltyPublicPage = lazyWithRecovery(() => import('./app/l/[code]/page'));
 
 function App() {
   return (
@@ -92,6 +94,7 @@ function App() {
             <Route path="/customer" element={<CustomerLayout />}>
               <Route path=":campaignId" element={<CustomerRedirect />} />
             </Route>
+            <Route path="/l/:code" element={<LoyaltyPublicPage />} />
             <Route
               path="/dashboard"
               element={
@@ -118,6 +121,7 @@ function App() {
               <Route path="whatsapp" element={<WhatsappPage />} />
               <Route path="sms" element={<SmsPage />} />
               <Route path="retention" element={<RetentionPage />} />
+              <Route path="loyalty" element={<LoyaltyPage />} />
               <Route path="whatsapp-web" element={<Navigate to="/dashboard/whatsapp?tab=web" replace />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
