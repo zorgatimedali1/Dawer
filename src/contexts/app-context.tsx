@@ -40,6 +40,9 @@ function readStoredTheme(): ThemeMode {
 }
 
 function readStoredLocale(): Locale {
+  // The /en/* prefix wins before the first render, so English visitors never
+  // see a flash of French before LocaleSync runs.
+  if (localeFromPathname(window.location.pathname) === 'en') return 'en';
   const saved = window.localStorage.getItem(LOCALE_KEY);
   return saved === 'en' || saved === 'fr' ? saved : 'fr';
 }

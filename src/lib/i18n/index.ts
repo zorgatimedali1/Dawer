@@ -1,5 +1,4 @@
 import * as frDict from './fr';
-import * as enDict from './en';
 
 export type Locale = 'fr' | 'en';
 
@@ -10,10 +9,43 @@ export type Dictionary = {
   };
 };
 
+const fr = frDict as unknown as Dictionary;
+
+// French ships in the main bundle (it is the default UI locale). The English
+// dictionary is a second-sized copy of ~700 strings, so it is fetched on
+// demand only when the merchant switches to EN - French users never pay for it.
 export const translations: Record<Locale, Dictionary> = {
-  fr: frDict,
-  en: enDict,
+  fr,
+  en: fr,
 };
+
+const listeners = new Set<() => void>();
+let enLoaded = false;
+let enRequest: Promise<void> | null = null;
+
+export function ensureDictionary(locale: Locale): Promise<void> {
+  if (locale !== 'en' || enLoaded) return Promise.resolve();
+  if (!enRequest) {
+    enRequest = import('./en')
+      .then((module) => {
+        translations.en = module as unknown as Dictionary;
+        enLoaded = true;
+        for (const listener of listeners) listener();
+      })
+      .catch(() => {
+        // Keep the French fallback and allow a later retry.
+        enRequest = null;
+      });
+  }
+  return enRequest;
+}
+
+export function subscribeDictionary(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 export function getDictionary(locale: Locale): Dictionary {
   return translations[locale];

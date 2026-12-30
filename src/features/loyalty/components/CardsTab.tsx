@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+} from 'react';
 import { AlertTriangle, IdCard, RefreshCw, Search } from 'lucide-react';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -9,16 +18,19 @@ import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress, type ToastItem } from '@/components/ui/toast';
+import { useCachedResource } from '@/hooks/useCachedResource';
 import { loyaltyApi } from '../api';
 import { interpolate, type LoyaltyCopy } from '../copy';
-import { errorText, formatDateTime } from '../format';
+import { formatDateTime } from '../format';
 import type {
   CardFilterStatus,
   CardStatus,
   LoyaltyCard,
   UiLocale,
 } from '../types';
-import { CardDetailModal } from './CardDetailModal';
+
+const CardDetailModal = lazy(() => import('./CardDetailModal'));
+const PAGE_SIZE = 25;
 
 export interface CardsTabProps {
   canManage: boolean;
@@ -39,12 +51,8 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [status, setStatus] = useState<CardFilterStatus>('all');
-  const [searchTick, setSearchTick] = useState(0);
-  const [cards, setCards] = useState<LoyaltyCard[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [detailCardId, setDetailCardId] = useState<string | null>(null);
-  const seq = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -53,51 +61,55 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const loadCards = useCallback(async () => {
-    const current = ++seq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await loyaltyApi.listCards({
-        query: debouncedQuery,
-        status,
-        limit: 100,
-      });
-      if (current !== seq.current) return;
-      setCards(result);
-    } catch (cause) {
-      if (current !== seq.current) return;
-      setError(errorText(cause, copy.cards.errorTitle));
-    } finally {
-      if (current === seq.current) setLoading(false);
-    }
-  }, [debouncedQuery, status, copy.cards.errorTitle]);
+  const cacheKey = `loyalty:cards:${status}:${debouncedQuery}`;
+  const {
+    data: cardsData,
+    loading,
+    updating,
+    error,
+    reload,
+    mutate,
+  } = useCachedResource<LoyaltyCard[]>(cacheKey, () =>
+    loyaltyApi.listCards({ query: debouncedQuery, status, limit: 100 }),
+  );
+  const cards = cardsData ?? [];
 
   useEffect(() => {
-    void loadCards();
-  }, [loadCards, refreshToken, searchTick]);
+    if (refreshToken === 0) return;
+    reload();
+  }, [refreshToken, reload]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQuery, status]);
+
+  const pageCount = Math.max(1, Math.ceil(cards.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleCards = useMemo(
+    () => cards.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [cards, currentPage],
+  );
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setDebouncedQuery(query.trim());
-    setSearchTick((tick) => tick + 1);
+    const nextQuery = query.trim();
+    if (nextQuery === debouncedQuery) reload();
+    else setDebouncedQuery(nextQuery);
   };
 
   const handleCardUpdated = useCallback(
     (updated: LoyaltyCard) => {
-      setCards((prev) => {
-        const next: LoyaltyCard[] = [];
-        for (const card of prev) {
-          if (card.id !== updated.id) {
-            next.push(card);
-            continue;
-          }
-          if (status === 'all' || updated.status === status) next.push(updated);
+      const next: LoyaltyCard[] = [];
+      for (const card of cards) {
+        if (card.id !== updated.id) {
+          next.push(card);
+          continue;
         }
-        return next;
-      });
+        if (status === 'all' || updated.status === status) next.push(updated);
+      }
+      mutate(next);
     },
-    [status],
+    [cards, mutate, status],
   );
 
   const filterOptions: ReadonlyArray<{ value: CardFilterStatus; label: string }> = [
@@ -154,8 +166,8 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void loadCards()}
-              loading={loading && cards.length > 0}
+              onClick={reload}
+              loading={updating && cards.length > 0}
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               {copy.common.refresh}
@@ -178,7 +190,7 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
               <span className="min-w-0 break-words">{error}</span>
             </span>
-            <Button type="button" variant="outline" size="xs" onClick={() => void loadCards()}>
+            <Button type="button" variant="outline" size="xs" onClick={reload}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               {copy.common.retry}
             </Button>
@@ -206,7 +218,7 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
           </Card>
         ) : cards.length > 0 ? (
           <Card className="overflow-hidden">
-            <div className="overflow-x-auto" aria-busy={loading || undefined}>
+            <div className="overflow-x-auto" aria-busy={loading || updating || undefined}>
               <table className="w-full min-w-[860px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-line bg-surface-2/60 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-subtle">
@@ -221,7 +233,7 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {cards.map((card) => {
+                  {visibleCards.map((card) => {
                     const progress =
                       card.targetStamps > 0 ? (card.balance / card.targetStamps) * 100 : 0;
                     return (
@@ -288,18 +300,47 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
                 </tbody>
               </table>
             </div>
+            {pageCount > 1 ? (
+              <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                >
+                  {copy.common.previous}
+                </Button>
+                <span className="text-[12px] text-ink-subtle">
+                  {interpolate(copy.common.pageOf, { page: currentPage, pages: pageCount })}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+                >
+                  {copy.common.next}
+                </Button>
+              </div>
+            ) : null}
           </Card>
         ) : null}
       </div>
 
-      <CardDetailModal
-        cardId={detailCardId}
-        onClose={() => setDetailCardId(null)}
-        onCardUpdated={handleCardUpdated}
-        copy={copy}
-        locale={locale}
-        toast={toast}
-      />
+      {detailCardId ? (
+        <Suspense fallback={null}>
+          <CardDetailModal
+            cardId={detailCardId}
+            onClose={() => setDetailCardId(null)}
+            onCardUpdated={handleCardUpdated}
+            copy={copy}
+            locale={locale}
+            toast={toast}
+          />
+        </Suspense>
+      ) : null}
       {!canManage ? <span className="sr-only">{copy.common.readOnly}</span> : null}
     </div>
   );

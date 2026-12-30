@@ -17,7 +17,7 @@ import {
   Star,
   UserRound,
 } from 'lucide-react';
-import QRCode from 'qrcode';
+import * as enDict from '@/lib/i18n/en';
 import dawerBlancLogo from '@/assets/logo dawer blanc.png';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -63,9 +63,14 @@ function posterDefaults(t: Dictionary) {
 }
 
 /** Empty text or the shipped default in ANY locale → the copy is still locale-driven. */
+const SHIPPED_POSTER_DICTIONARIES: readonly Dictionary[] = [
+  translations.fr,
+  enDict as unknown as Dictionary,
+];
+
 function isPosterDefault(value: PosterTextState, key: PosterTextKey): boolean {
   if (!value) return true;
-  return Object.values(translations).some((dictionary) => dictionary.poster[key] === value);
+  return SHIPPED_POSTER_DICTIONARIES.some((dictionary) => dictionary.poster[key] === value);
 }
 
 function normalizePosterText(value: unknown, key: PosterTextKey): PosterTextState {
@@ -874,12 +879,15 @@ export default function PosterEditorPage() {
     let cancelled = false;
     if (!campaignUrl) return;
 
-    QRCode.toDataURL(campaignUrl, {
-      errorCorrectionLevel: 'H',
-      margin: 2,
-      width: 512,
-      color: { dark: '#173344', light: '#ffffff' },
-    })
+    void import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(campaignUrl, {
+          errorCorrectionLevel: 'H',
+          margin: 2,
+          width: 512,
+          color: { dark: '#173344', light: '#ffffff' },
+        }),
+      )
       .then((dataUrl) => {
         if (!cancelled) setQrResult({ url: campaignUrl, dataUrl });
       })

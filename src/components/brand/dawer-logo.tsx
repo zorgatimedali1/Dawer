@@ -29,8 +29,8 @@ export function DawerLogo({ alt = 'Dawer', className, tone = 'green', ...props }
     <img
       src={dawerLogo}
       alt={alt}
-      width={940}
-      height={181}
+      width={470}
+      height={91}
       decoding="async"
       className={cls}
       {...props}

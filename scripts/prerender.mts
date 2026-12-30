@@ -7,7 +7,8 @@ import { createContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { blogArticles } from '../src/content/blog';
-import { translations, type Locale } from '../src/lib/i18n';
+import { translations, type Dictionary, type Locale } from '../src/lib/i18n';
+import * as enDictionary from '../src/lib/i18n/en';
 import {
   articleSchema,
   faqPageSchema,
@@ -19,6 +20,10 @@ import {
 } from '../src/lib/seo';
 import { getHomepagePlans } from '../src/lib/plan-catalog';
 import type { ComponentType, ReactElement } from 'react';
+
+// The browser loads the EN dictionary on demand; prerendering runs in Node
+// and needs both locales immediately for the /en pages.
+translations.en = enDictionary as unknown as Dictionary;
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DIST_CLIENT = path.join(ROOT, 'dist', 'client');

@@ -206,7 +206,7 @@ export default function PlatformLayout() {
             <div
               onClick={() => setSidebarOpen(false)}
               className={cn(
-                'absolute inset-0 bg-[#0D120B]/45 backdrop-blur-[2px] transition-opacity duration-240',
+                'absolute inset-0 bg-[#0D120B]/45 transition-opacity duration-240',
                 sidebarOpen ? 'opacity-100' : 'opacity-0',
               )}
             />
@@ -227,7 +227,7 @@ export default function PlatformLayout() {
           <aside className="hidden w-[17rem] shrink-0 border-r border-line lg:block">{sidebar}</aside>
 
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <header className="shrink-0 border-b border-line bg-surface/85 backdrop-blur-md">
+            <header className="shrink-0 border-b border-line bg-surface/95">
               <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
@@ -253,7 +253,7 @@ export default function PlatformLayout() {
             </header>
 
             <main className="flex-1 overflow-x-hidden overflow-y-auto">
-              <div className="mx-auto w-full max-w-7xl animate-fade-in px-4 py-6 sm:px-6 sm:py-8">
+              <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
                 <Outlet />
               </div>
             </main>

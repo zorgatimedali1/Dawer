@@ -7,7 +7,12 @@ import { reportError } from '@/lib/monitoring';
 
 export type ErrorFallbackProps = { error: Error; reset: () => void };
 
-type Props = { children: ReactNode; fallback?: (props: ErrorFallbackProps) => ReactNode };
+type Props = {
+  children: ReactNode;
+  fallback?: (props: ErrorFallbackProps) => ReactNode;
+  /** Changing this value clears a caught error without remounting children. */
+  resetKey?: string;
+};
 type State = { error: Error | null };
 
 function DefaultErrorFallback({ error, reset }: ErrorFallbackProps) {
@@ -47,6 +52,15 @@ export class RouteErrorBoundary extends Component<Props, State> {
     reportError(error, { componentStack: info.componentStack ?? undefined });
   }
 
+  componentDidUpdate(previousProps: Props) {
+    // Navigating away from a crashed route recovers the app without keying the
+    // boundary: remounting on every pathname change would tear down the shell,
+    // the billing provider and every page on each click.
+    if (this.state.error && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
   render() {
     const { error } = this.state;
     if (error) {
@@ -63,5 +77,5 @@ export class RouteErrorBoundary extends Component<Props, State> {
  */
 export function RouteBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <RouteErrorBoundary key={pathname}>{children}</RouteErrorBoundary>;
+  return <RouteErrorBoundary resetKey={pathname}>{children}</RouteErrorBoundary>;
 }

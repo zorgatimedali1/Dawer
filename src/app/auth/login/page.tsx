@@ -46,7 +46,7 @@ export default function LoginPage() {
       const response = await AuthService.login({ email, password, turnstileToken: turnstileToken ?? undefined });
       login(response);
       const from = (location.state as { from?: string } | null)?.from;
-      navigate(from ?? '/dashboard/overview', { replace: true });
+      navigate(from ?? '/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : t.auth.invalidCredentials);
       // Tokens are single-use — clear the spent one so the widget issues a

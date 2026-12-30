@@ -97,7 +97,7 @@ export default function Home() {
         <div className="absolute -top-24 right-[6%] h-[22rem] w-[22rem] rounded-full bg-brand-500/15 blur-3xl" />
       </div>
 
-      <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface/95">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-5 sm:px-8">
           <DawerLogo className="h-8 w-auto" />
 

@@ -42,6 +42,30 @@ export const nav = {
   settings: 'Paramètres',
   billing: 'Facturation',
   demo: 'Démonstration',
+  loyaltyWorkspace: 'Espace fidélité',
+  loyaltyOverview: 'Vue d’ensemble',
+  loyaltyCards: 'Cartes clients',
+  loyaltyQr: 'QR & Affiches',
+  loyaltyTemplates: 'Modèles WhatsApp',
+  loyaltySettings: 'Paramètres du programme',
+  backToModules: 'Changer d’espace',
+  wheelWorkspace: 'Espace roue',
+} as const;
+
+export const hub = {
+  eyebrow: 'Votre espace marchand',
+  title: 'Que souhaitez-vous gérer ?',
+  description: 'Choisissez un espace de travail pour accéder à ses menus, son analytique et ses paramètres.',
+  loyaltyTitle: 'Carte de fidélité',
+  loyaltyDescription: 'Tampons, QR codes, cartes clients et récompenses de fidélité.',
+  loyaltyCta: 'Ouvrir la fidélité',
+  wheelTitle: 'Roue de la fortune',
+  wheelDescription: 'Campagnes, roue à prix, coupons, clients et marketing.',
+  wheelCta: 'Ouvrir la roue',
+  locked: 'Abonnement requis',
+  managePlan: 'Voir les offres',
+  openBilling: 'Facturation',
+  loadingAccess: 'Vérification de votre accès…',
 } as const;
 
 export const layout = {

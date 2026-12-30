@@ -46,6 +46,30 @@ export const nav: D<typeof frDict.nav> = {
   settings: 'Settings',
   billing: 'Billing',
   demo: 'Demo',
+  loyaltyWorkspace: 'Loyalty workspace',
+  loyaltyOverview: 'Overview',
+  loyaltyCards: 'Customer cards',
+  loyaltyQr: 'QR & Posters',
+  loyaltyTemplates: 'WhatsApp templates',
+  loyaltySettings: 'Program settings',
+  backToModules: 'Switch workspace',
+  wheelWorkspace: 'Wheel workspace',
+};
+
+export const hub: D<typeof frDict.hub> = {
+  eyebrow: 'Your merchant space',
+  title: 'What would you like to manage?',
+  description: 'Pick a workspace to access its menu, analytics and settings.',
+  loyaltyTitle: 'Loyalty card',
+  loyaltyDescription: 'Stamps, QR codes, customer cards and loyalty rewards.',
+  loyaltyCta: 'Open loyalty',
+  wheelTitle: 'Wheel of fortune',
+  wheelDescription: 'Campaigns, prize wheel, coupons, customers and marketing.',
+  wheelCta: 'Open wheel',
+  locked: 'Subscription required',
+  managePlan: 'See plans',
+  openBilling: 'Billing',
+  loadingAccess: 'Checking your access…',
 };
 
 export const layout: D<typeof frDict.layout> = {

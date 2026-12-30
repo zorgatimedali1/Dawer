@@ -38,6 +38,7 @@ function renderDashboard(path: string) {
     <AppProvider>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/dashboard" element={<div>modules hub</div>} />
           <Route path="/dashboard" element={<DashboardLayout />}>
             <Route path="overview" element={<div>overview page</div>} />
             <Route path="analytics" element={<div>analytics page</div>} />
@@ -46,6 +47,8 @@ function renderDashboard(path: string) {
             <Route path="sms" element={<div>sms page</div>} />
             <Route path="billing" element={<div>billing page</div>} />
             <Route path="demo" element={<div>demo page</div>} />
+            <Route path="loyalty" element={<div>loyalty workspace</div>} />
+            <Route path="loyalty/cards" element={<div>loyalty cards</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -298,5 +301,51 @@ describe('dashboard plan access gate', () => {
     await userEvent.click(logoutButtons[0]!);
 
     await waitFor(() => expect(goToPublicDemo).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows a loyalty-specific menu inside the loyalty workspace with a link back to modules', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(billingPayload(paidAccess))));
+
+    renderDashboard('/dashboard/loyalty');
+
+    expect(await screen.findByText('loyalty workspace')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Cartes clients' })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/cards',
+    );
+    expect(screen.getByRole('link', { name: 'QR & Affiches' })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/qr',
+    );
+    expect(screen.getByRole('link', { name: 'Modèles WhatsApp' })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/templates',
+    );
+    expect(screen.getByRole('link', { name: 'Paramètres du programme' })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/settings',
+    );
+    expect(screen.getByRole('link', { name: /Changer d’espace/ })).toHaveAttribute(
+      'href',
+      '/dashboard',
+    );
+    // Wheel-only entries are not part of the loyalty workspace sidebar.
+    expect(screen.queryByRole('link', { name: 'Mes campagnes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Configurer ma roue' })).not.toBeInTheDocument();
+  });
+
+  it('marks the active loyalty sub-route in the sidebar', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(billingPayload(paidAccess))));
+
+    renderDashboard('/dashboard/loyalty/cards');
+
+    expect(await screen.findByText('loyalty cards')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Cartes clients' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Vue d’ensemble' })).not.toHaveAttribute(
+      'aria-current',
+    );
   });
 });

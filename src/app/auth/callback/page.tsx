@@ -23,7 +23,7 @@ export default function AuthCallbackPage() {
       .then((response) => {
         if (cancelled) return;
         loginRef.current(response);
-        navigate('/dashboard/overview', { replace: true });
+        navigate('/dashboard', { replace: true });
       })
       .catch((cause: unknown) => {
         if (cancelled) return;

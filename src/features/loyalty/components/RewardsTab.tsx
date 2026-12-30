@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ToastItem } from '@/components/ui/toast';
+import { useCachedResource } from '@/hooks/useCachedResource';
 import { loyaltyApi } from '../api';
 import { interpolate, type LoyaltyCopy } from '../copy';
 import { errorText, formatDateTime, minutesUntil } from '../format';
@@ -53,9 +54,18 @@ export function RewardsTab({
   onChanged,
 }: RewardsTabProps) {
   const baseId = useId();
-  const [redemptions, setRedemptions] = useState<RedemptionListItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: redemptionsData,
+    loading,
+    updating,
+    error,
+    reload,
+  } = useCachedResource<RedemptionListItem[]>('loyalty:redemptions', async () => {
+    const response = await loyaltyApi.listRedemptions('all', 200);
+    return response.redemptions;
+  });
+  const redemptions = redemptionsData ?? [];
+  const [historyPage, setHistoryPage] = useState(1);
 
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
@@ -64,27 +74,10 @@ export function RewardsTab({
   const [result, setResult] = useState<RedemptionValidateResult | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const seq = useRef(0);
-
-  const loadRedemptions = useCallback(async () => {
-    const current = ++seq.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await loyaltyApi.listRedemptions('all', 200);
-      if (current !== seq.current) return;
-      setRedemptions(response.redemptions);
-    } catch (cause) {
-      if (current !== seq.current) return;
-      setError(errorText(cause, copy.rewards.errorTitle));
-    } finally {
-      if (current === seq.current) setLoading(false);
-    }
-  }, [copy.rewards.errorTitle]);
-
   useEffect(() => {
-    void loadRedemptions();
-  }, [loadRedemptions, refreshToken]);
+    if (refreshToken === 0) return;
+    reload();
+  }, [refreshToken, reload]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -98,6 +91,14 @@ export function RewardsTab({
   const history = useMemo(
     () => redemptions.filter((item) => !(item.status === 'issued' && item.codeActive)),
     [redemptions],
+  );
+
+  const HISTORY_PAGE_SIZE = 20;
+  const historyPageCount = Math.max(1, Math.ceil(history.length / HISTORY_PAGE_SIZE));
+  const currentHistoryPage = Math.min(historyPage, historyPageCount);
+  const visibleHistory = history.slice(
+    (currentHistoryPage - 1) * HISTORY_PAGE_SIZE,
+    currentHistoryPage * HISTORY_PAGE_SIZE,
   );
 
   const handleValidate = async (event: FormEvent<HTMLFormElement>) => {
@@ -123,7 +124,7 @@ export function RewardsTab({
         }),
         tone: 'success',
       });
-      void loadRedemptions();
+      reload();
       void onChanged?.();
     } catch (cause) {
       const message = errorText(cause, copy.rewards.validateErrorTitle);
@@ -133,7 +134,7 @@ export function RewardsTab({
         description: message,
         tone: 'danger',
       });
-      void loadRedemptions();
+      reload();
     } finally {
       setValidating(false);
     }
@@ -161,8 +162,8 @@ export function RewardsTab({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => void loadRedemptions()}
-          loading={loading && redemptions.length > 0}
+          onClick={reload}
+          loading={updating && redemptions.length > 0}
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden />
           {copy.rewards.refresh}
@@ -282,7 +283,7 @@ export function RewardsTab({
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
             <span className="min-w-0 break-words">{error}</span>
           </span>
-          <Button type="button" variant="outline" size="xs" onClick={() => void loadRedemptions()}>
+          <Button type="button" variant="outline" size="xs" onClick={reload}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             {copy.common.retry}
           </Button>
@@ -398,7 +399,7 @@ export function RewardsTab({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
-                      {history.map((item) => {
+                      {visibleHistory.map((item) => {
                         const status = displayStatus(item);
                         return (
                           <tr key={item.id} className="align-middle hover:bg-surface-2/40">
@@ -433,6 +434,34 @@ export function RewardsTab({
                     </tbody>
                   </table>
                 </div>
+                {historyPageCount > 1 ? (
+                  <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={currentHistoryPage <= 1}
+                      onClick={() => setHistoryPage((value) => Math.max(1, value - 1))}
+                    >
+                      {copy.common.previous}
+                    </Button>
+                    <span className="text-[12px] text-ink-subtle">
+                      {interpolate(copy.common.pageOf, {
+                        page: currentHistoryPage,
+                        pages: historyPageCount,
+                      })}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={currentHistoryPage >= historyPageCount}
+                      onClick={() => setHistoryPage((value) => Math.min(historyPageCount, value + 1))}
+                    >
+                      {copy.common.next}
+                    </Button>
+                  </div>
+                ) : null}
               </Card>
             )}
           </section>

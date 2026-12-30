@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   AlertTriangle,
   Copy,
@@ -32,7 +41,10 @@ import type {
   QrCodeItem,
 } from '../types';
 import { ConfirmModal } from './ConfirmModal';
-import { PosterStudio } from './PosterStudio';
+
+// qrcode + poster rendering is the heaviest part of this page and only needed
+// for the live preview; load it after the QR list paints.
+const PosterStudio = lazy(() => import('./PosterStudio'));
 
 export interface QrPosterTabProps {
   program: LoyaltyProgram;
@@ -64,6 +76,8 @@ async function copyTextToClipboard(text: string): Promise<void> {
   }
 }
 
+const QR_PAGE_SIZE = 20;
+
 function qrName(qr: QrCodeItem, copy: LoyaltyCopy): string {
   return qr.label?.trim() || interpolate(copy.qr.defaultQrName, { code: qr.publicCode });
 }
@@ -82,6 +96,7 @@ export function QrPosterTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const [newLabel, setNewLabel] = useState('');
   const [newLocation, setNewLocation] = useState('');
@@ -127,6 +142,13 @@ export function QrPosterTab({
     qrCodes.find((item) => item.active) ??
     qrCodes[0] ??
     null;
+
+  const qrPageCount = Math.max(1, Math.ceil(qrCodes.length / QR_PAGE_SIZE));
+  const currentQrPage = Math.min(page, qrPageCount);
+  const visibleQrCodes = qrCodes.slice(
+    (currentQrPage - 1) * QR_PAGE_SIZE,
+    currentQrPage * QR_PAGE_SIZE,
+  );
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -370,7 +392,7 @@ export function QrPosterTab({
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {qrCodes.map((item) => {
+            {visibleQrCodes.map((item) => {
               const name = qrName(item, copy);
               const url = publicCardUrl(item.publicCode);
               const selected = selectedQr?.id === item.id;
@@ -490,17 +512,53 @@ export function QrPosterTab({
             })}
           </div>
         )}
+        {qrPageCount > 1 ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={currentQrPage <= 1}
+              onClick={() => setPage((value) => Math.max(1, value - 1))}
+            >
+              {copy.common.previous}
+            </Button>
+            <span className="text-[12px] text-ink-subtle">
+              {interpolate(copy.common.pageOf, {
+                page: currentQrPage,
+                pages: qrPageCount,
+              })}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={currentQrPage >= qrPageCount}
+              onClick={() => setPage((value) => Math.min(qrPageCount, value + 1))}
+            >
+              {copy.common.next}
+            </Button>
+          </div>
+        ) : null}
       </section>
 
-      <PosterStudio
-        program={program}
-        business={business}
-        qr={selectedQr}
-        templates={design.posterTemplates}
-        themes={design.themes}
-        copy={copy}
-        toast={toast}
-      />
+      <Suspense
+        fallback={
+          <Card className="p-5" aria-busy="true">
+            <span className="text-[12.5px] text-ink-subtle">{copy.poster.qrLoading}</span>
+          </Card>
+        }
+      >
+        <PosterStudio
+          program={program}
+          business={business}
+          qr={selectedQr}
+          templates={design.posterTemplates}
+          themes={design.themes}
+          copy={copy}
+          toast={toast}
+        />
+      </Suspense>
 
       <Modal
         open={editing !== null}

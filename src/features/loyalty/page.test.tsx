@@ -1,7 +1,16 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import LoyaltyPage from './page';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import LoyaltyOverviewPage from '@/app/dashboard/loyalty/page';
+import LoyaltyCardsPage from '@/app/dashboard/loyalty/cards/page';
+import LoyaltyRewardsPage from '@/app/dashboard/loyalty/rewards/page';
+import LoyaltyQrPage from '@/app/dashboard/loyalty/qr/page';
+import LoyaltyTemplatesPage from '@/app/dashboard/loyalty/templates/page';
+import LoyaltyAnalyticsPage from '@/app/dashboard/loyalty/analytics/page';
+import LoyaltySettingsPage from '@/app/dashboard/loyalty/settings/page';
+import LoyaltyWorkspaceLayout from '@/app/dashboard/loyalty/layout';
+import { invalidateCachedResource } from '@/hooks/useCachedResource';
 import type {
   DesignData,
   LoyaltyCard,
@@ -215,13 +224,36 @@ function installFetch(overrides: Record<string, Handler> = {}) {
   return { fetchMock, requests };
 }
 
+function renderLoyalty(path = '/dashboard/loyalty') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/dashboard/loyalty" element={<LoyaltyWorkspaceLayout />}>
+          <Route index element={<LoyaltyOverviewPage />} />
+          <Route path="cards" element={<LoyaltyCardsPage />} />
+          <Route path="rewards" element={<LoyaltyRewardsPage />} />
+          <Route path="qr" element={<LoyaltyQrPage />} />
+          <Route path="templates" element={<LoyaltyTemplatesPage />} />
+          <Route path="analytics" element={<LoyaltyAnalyticsPage />} />
+          <Route path="settings" element={<LoyaltySettingsPage />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  invalidateCachedResource();
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  invalidateCachedResource();
 });
 
-describe('LoyaltyPage', () => {
-  it('loads the program, KPIs and tabs and shows the inactive banner when needed', async () => {
+describe('Loyalty workspace', () => {
+  it('loads the program, KPIs and quick links and shows the inactive banner when needed', async () => {
     installFetch({
       'GET /api/loyalty/program': () =>
         jsonResponse({
@@ -230,7 +262,7 @@ describe('LoyaltyPage', () => {
           program: { ...PROGRAM, active: false },
         }),
     });
-    render(<LoyaltyPage />);
+    renderLoyalty();
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Carte de fidélité' }),
@@ -241,16 +273,44 @@ describe('LoyaltyPage', () => {
     expect(screen.getByText('6 membre(s) récompensé(s)')).toBeInTheDocument();
     expect(screen.getByText(/Le programme de fidélité est inactif/)).toBeInTheDocument();
 
-    expect(screen.getByRole('tab', { name: /Programme/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /QR & Affiches/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Cartes/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Récompenses/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Modèles/ })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Nom du programme/)).toHaveValue(PROGRAM.name);
+    expect(screen.getByRole('link', { name: /Cartes clients/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/cards',
+    );
+    expect(screen.getByRole('link', { name: /Validation des récompenses/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/rewards',
+    );
+    expect(screen.getByRole('link', { name: /Points de scan/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/qr',
+    );
+    expect(screen.getByRole('link', { name: /Modèles de messages/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/templates',
+    );
+    expect(screen.getByRole('link', { name: /Analytique fidélité/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/analytics',
+    );
+    expect(screen.getByRole('link', { name: /Programme de fidélité/ })).toHaveAttribute(
+      'href',
+      '/dashboard/loyalty/settings',
+    );
     expect(screen.queryByText('Accès en lecture seule')).not.toBeInTheDocument();
   });
 
-  it('validates a reward code from the rewards tab and refreshes the list', async () => {
+  it('redirects legacy ?tab= links to the matching workspace page', async () => {
+    installFetch();
+    renderLoyalty('/dashboard/loyalty?tab=rewards');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Validation des récompenses' }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Codes en attente')).toBeInTheDocument();
+  });
+
+  it('validates a reward code from the rewards page and refreshes the list', async () => {
     let redemptionCalls = 0;
     const result: RedemptionValidateResult = {
       redemption: {
@@ -294,11 +354,8 @@ describe('LoyaltyPage', () => {
       'POST /api/loyalty/redemptions/validate': () =>
         jsonResponse({ success: true, ...result }),
     });
-    render(<LoyaltyPage />);
+    renderLoyalty('/dashboard/loyalty/rewards');
     const user = userEvent.setup();
-
-    await screen.findByRole('heading', { level: 1, name: 'Carte de fidélité' });
-    await user.click(screen.getByRole('tab', { name: /Récompenses/ }));
 
     expect(await screen.findByText('Codes en attente')).toBeInTheDocument();
     expect(screen.getByText('Amine')).toBeInTheDocument();
@@ -341,11 +398,12 @@ describe('LoyaltyPage', () => {
       'PUT /api/loyalty/templates/loyalty_welcome/fr': () =>
         jsonResponse({ success: true, template: updatedTemplate }),
     });
-    render(<LoyaltyPage />);
+    renderLoyalty('/dashboard/loyalty/templates');
     const user = userEvent.setup();
 
-    await screen.findByRole('heading', { level: 1, name: 'Carte de fidélité' });
-    await user.click(screen.getByRole('tab', { name: /Modèles/ }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Modèles de messages WhatsApp' }),
+    ).toBeInTheDocument();
 
     const textarea = await screen.findByLabelText(/Texte du modèle de message/);
     await waitFor(() => expect(textarea).toHaveValue(TEMPLATE.body));
@@ -399,7 +457,7 @@ describe('LoyaltyPage', () => {
     });
   });
 
-  it('switches to a read-only template editor for non-owners', async () => {
+  it('shows a read-only program and template editor for non-owners', async () => {
     installFetch({
       'GET /api/loyalty/program': () =>
         jsonResponse({
@@ -408,13 +466,28 @@ describe('LoyaltyPage', () => {
           permissions: { canManage: false },
         }),
     });
-    render(<LoyaltyPage />);
-    const user = userEvent.setup();
+    renderLoyalty('/dashboard/loyalty/settings');
 
-    await screen.findByRole('heading', { level: 1, name: 'Carte de fidélité' });
-    expect(screen.getByText('Accès en lecture seule')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Programme de fidélité' }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Accès en lecture seule')).toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole('tab', { name: /Modèles/ }));
+  it('shows a read-only template editor for non-owners', async () => {
+    installFetch({
+      'GET /api/loyalty/program': () =>
+        jsonResponse({
+          success: true,
+          ...PROGRAM_RESPONSE,
+          permissions: { canManage: false },
+        }),
+    });
+    renderLoyalty('/dashboard/loyalty/templates');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Modèles de messages WhatsApp' }),
+    ).toBeInTheDocument();
     expect(
       await screen.findByText(/Seul le propriétaire du compte peut modifier les modèles/),
     ).toBeInTheDocument();
@@ -422,5 +495,17 @@ describe('LoyaltyPage', () => {
     await waitFor(() => expect(textarea).toHaveValue(TEMPLATE.body));
     expect(textarea).toBeDisabled();
     expect(screen.getByRole('button', { name: /Enregistrer le modèle/ })).toBeDisabled();
+  });
+
+  it('renders the analytics page with detailed loyalty metrics', async () => {
+    installFetch();
+    renderLoyalty('/dashboard/loyalty/analytics');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Analytique fidélité' }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Scans QR')).toBeInTheDocument();
+    expect(screen.getByText('Taux de rédemption')).toBeInTheDocument();
+    expect(screen.getByText('83%')).toBeInTheDocument();
   });
 });

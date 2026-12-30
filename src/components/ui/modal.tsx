@@ -105,7 +105,7 @@ export function Modal({
       <div className="fixed inset-0 z-[100] flex items-end justify-center pb-[env(safe-area-inset-bottom)] sm:items-center sm:p-4">
         <div
           className={cn(
-            'absolute inset-0 bg-[#0D120B]/45 backdrop-blur-[3px] transition-opacity duration-240 ease-swift',
+            'absolute inset-0 bg-[#0D120B]/45 transition-opacity duration-240 ease-swift',
             open && !closing ? 'opacity-100' : 'opacity-0',
           )}
           onClick={closeOnBackdrop ? onClose : undefined}

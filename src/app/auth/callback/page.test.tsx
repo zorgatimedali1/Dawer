@@ -12,7 +12,7 @@ function renderPage() {
       <MemoryRouter initialEntries={['/auth/callback']}>
         <Routes>
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
-          <Route path="/dashboard/overview" element={<div>overview destination</div>} />
+          <Route path="/dashboard" element={<div>dashboard destination</div>} />
         </Routes>
       </MemoryRouter>
     </AppProvider>,
@@ -47,7 +47,7 @@ describe('oauth callback page', () => {
 
     renderPage();
 
-    await screen.findByText('overview destination');
+    await screen.findByText('dashboard destination');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const stored = window.localStorage.getItem(AUTH_KEY);

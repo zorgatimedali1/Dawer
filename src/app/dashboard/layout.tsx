@@ -1,9 +1,12 @@
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import {
+  ArrowLeft,
   Award,
   BarChart3,
   ChevronRight,
   CreditCard,
+  Gift,
+  IdCard,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -14,6 +17,7 @@ import {
   QrCode,
   Send,
   Settings,
+  Settings2,
   Sparkles,
   Stamp,
   Ticket,
@@ -21,7 +25,8 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { BrandLoader } from '@/components/brand/brand-loader';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { DawerLogo } from '@/components/brand/dawer-logo';
@@ -32,11 +37,20 @@ import { useAppContext } from '@/contexts/app-context';
 import { DashboardBillingProvider, useDashboardBilling } from '@/contexts/billing-context';
 import { useT } from '@/hooks/use-t';
 import { goToPublicDemo } from '@/lib/public-demo';
-import { prefetchCommonRoutes, prefetchRoute } from '@/lib/route-prefetch';
+import { prefetchRoute, prefetchWorkspaceRoutes } from '@/lib/route-prefetch';
 import { smsAllowedForPlan } from '@/lib/plan-catalog';
 
 type NavItem = { name: string; href: string; icon: typeof LayoutDashboard };
 type NavGroup = { label: string; items: NavItem[] };
+
+function isLoyaltyPath(pathname: string): boolean {
+  return pathname === '/dashboard/loyalty' || pathname.startsWith('/dashboard/loyalty/');
+}
+
+function isNavActive(href: string, pathname: string): boolean {
+  if (href === '/dashboard/loyalty') return pathname === href;
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 /** The dashboard shell. Billing lives in a provider so the layout and every
  *  page read the same /api/billing response instead of refetching it. */
@@ -58,59 +72,125 @@ function DashboardChrome() {
   const hamburgerRef = useRef<HTMLButtonElement | null>(null);
   const drawerWasOpen = useRef(false);
 
-  const navigation: NavGroup[] = [
-    {
-      label: t.nav.workspace,
-      items: [
-        { name: t.nav.overview, href: '/dashboard/overview', icon: LayoutDashboard },
-        { name: t.nav.analytics, href: '/dashboard/analytics', icon: BarChart3 },
-      ],
-    },
-    {
-      label: t.nav.campaigns,
-      items: [
-        { name: t.nav.myCampaigns, href: '/dashboard/campaigns', icon: Megaphone },
-        { name: t.nav.configureWheel, href: '/dashboard/wheel', icon: Wand2 },
-        { name: t.nav.rewards, href: '/dashboard/rewards', icon: Award },
-        { name: t.nav.qrCodes, href: '/dashboard/qr-codes', icon: QrCode },
-        { name: t.nav.posterEditor, href: '/dashboard/poster', icon: Sparkles },
-      ],
-    },
-    {
-      label: t.nav.audience,
-      items: [
-        { name: t.nav.myCustomers, href: '/dashboard/customers', icon: UserRound },
-        { name: t.nav.loyalty, href: '/dashboard/loyalty', icon: Stamp },
-        { name: t.nav.coupons, href: '/dashboard/coupons', icon: Ticket },
-      ],
-    },
-    {
-      label: t.nav.marketing,
-      items: [
-        { name: t.nav.emailMarketing, href: '/dashboard/email', icon: Mail },
-        { name: t.nav.whatsappMarketing, href: '/dashboard/whatsapp', icon: Send },
-        { name: t.nav.sms, href: '/dashboard/sms', icon: MessageSquare },
-      ],
-    },
-    {
-      label: t.nav.account,
-      items: [
-        { name: t.nav.billing, href: '/dashboard/billing', icon: CreditCard },
-        { name: t.nav.settings, href: '/dashboard/settings', icon: Settings },
-      ],
-    },
-  ];
+  const workspace = isLoyaltyPath(pathname) ? 'loyalty' : 'wheel';
+
+  const visibleGroups = useMemo<NavGroup[]>(() => {
+    const canManage = Boolean(access?.canManage);
+    const accountItems: NavItem[] = [
+      { name: t.nav.billing, href: '/dashboard/billing', icon: CreditCard },
+      { name: t.nav.settings, href: '/dashboard/settings', icon: Settings },
+    ];
+
+    if (!canManage) {
+      return [
+        {
+          label: t.nav.account,
+          items: [
+            { name: t.nav.demo, href: '/dashboard/demo', icon: PlayCircle },
+            ...accountItems.filter((item) => item.href === '/dashboard/billing'),
+          ],
+        },
+      ];
+    }
+
+    if (workspace === 'loyalty') {
+      const loyaltyGroups: NavGroup[] = [
+        {
+          label: t.nav.loyaltyWorkspace,
+          items: [
+            { name: t.nav.loyaltyOverview, href: '/dashboard/loyalty', icon: LayoutDashboard },
+            { name: t.nav.loyaltyCards, href: '/dashboard/loyalty/cards', icon: IdCard },
+            { name: t.nav.rewards, href: '/dashboard/loyalty/rewards', icon: Gift },
+            { name: t.nav.loyaltyQr, href: '/dashboard/loyalty/qr', icon: QrCode },
+            {
+              name: t.nav.loyaltyTemplates,
+              href: '/dashboard/loyalty/templates',
+              icon: MessageSquare,
+            },
+            { name: t.nav.analytics, href: '/dashboard/loyalty/analytics', icon: BarChart3 },
+            {
+              name: t.nav.loyaltySettings,
+              href: '/dashboard/loyalty/settings',
+              icon: Settings2,
+            },
+          ],
+        },
+        { label: t.nav.account, items: accountItems },
+      ];
+      return loyaltyGroups;
+    }
+
+    const hasAnalytics =
+      access?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false;
+    const hasRewards =
+      access?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ??
+      false;
+    const smsPageAllowed =
+      smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
+
+    const wheelGroups: NavGroup[] = [
+      {
+        label: t.nav.workspace,
+        items: [
+          { name: t.nav.overview, href: '/dashboard/overview', icon: LayoutDashboard },
+          { name: t.nav.analytics, href: '/dashboard/analytics', icon: BarChart3 },
+        ],
+      },
+      {
+        label: t.nav.campaigns,
+        items: [
+          { name: t.nav.myCampaigns, href: '/dashboard/campaigns', icon: Megaphone },
+          { name: t.nav.configureWheel, href: '/dashboard/wheel', icon: Wand2 },
+          { name: t.nav.rewards, href: '/dashboard/rewards', icon: Award },
+          { name: t.nav.qrCodes, href: '/dashboard/qr-codes', icon: QrCode },
+          { name: t.nav.posterEditor, href: '/dashboard/poster', icon: Sparkles },
+        ],
+      },
+      {
+        label: t.nav.audience,
+        items: [
+          { name: t.nav.myCustomers, href: '/dashboard/customers', icon: UserRound },
+          { name: t.nav.coupons, href: '/dashboard/coupons', icon: Ticket },
+        ],
+      },
+      {
+        label: t.nav.marketing,
+        items: [
+          { name: t.nav.emailMarketing, href: '/dashboard/email', icon: Mail },
+          { name: t.nav.whatsappMarketing, href: '/dashboard/whatsapp', icon: Send },
+          { name: t.nav.sms, href: '/dashboard/sms', icon: MessageSquare },
+        ],
+      },
+      { label: t.nav.account, items: accountItems },
+    ];
+
+    return wheelGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => {
+          if (item.href === '/dashboard/analytics') return hasAnalytics;
+          if (item.href === '/dashboard/rewards') {
+            return hasRewards && (features?.rewardsEnabled ?? true);
+          }
+          if (item.href === '/dashboard/email') return features?.emailEnabled ?? true;
+          if (item.href === '/dashboard/whatsapp') return features?.whatsappEnabled ?? true;
+          if (item.href === '/dashboard/sms') return smsPageAllowed;
+          return true;
+        }),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [access, features, t, workspace]);
 
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname]);
 
-  // The nav chunks download on first click; hover/focus gives a head start
-  // and idle warm-up covers tabs the merchant never hovers.
+  // Warm up only the current workspace's route chunks, on idle, so login and
+  // initial paint are not competing with six large downloads.
   useEffect(() => {
-    prefetchCommonRoutes();
-  }, []);
+    prefetchWorkspaceRoutes(workspace);
+  }, [workspace]);
 
   useEffect(() => {
     if (!sidebarOpen) return undefined;
@@ -138,49 +218,21 @@ function DashboardChrome() {
   const accountLabel = t.layout.merchantAccount;
   const isBillingPage = pathname === '/dashboard/billing';
   const isDemoPage = pathname === '/dashboard/demo';
-  const hasAnalytics = access?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false;
-  const hasRewards = access?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ?? false;
-  // SMS page = plan tier (Pro+) AND the operator switch; while billing loads the
-  // slug is unknown and SMS stays hidden, the starter-safe default.
-  const smsPageAllowed = smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
-  const readOnlyNav: NavGroup[] = [
-    {
-      label: t.nav.account,
-      items: [
-        { name: t.nav.demo, href: '/dashboard/demo', icon: PlayCircle },
-        ...(navigation.find((group) => group.label === t.nav.account)?.items.filter((item) => item.href === '/dashboard/billing') ?? []),
-      ],
-    },
-  ];
-  const visibleGroups = !access?.canManage
-    ? readOnlyNav
-    : navigation
-        .map((group) => ({
-          ...group,
-          items: group.items.filter((item) => {
-            if (item.href === '/dashboard/analytics') return hasAnalytics;
-            // Rewards management is a paid-tier feature; the wheel builder stays
-            // available to every plan, so only this nav entry is gated.
-            if (item.href === '/dashboard/rewards') return hasRewards && (features?.rewardsEnabled ?? true);
-            // Operator platform switches: the menu entry disappears while off
-            // and comes back when the operator re-enables the channel.
-            if (item.href === '/dashboard/email') return features?.emailEnabled ?? true;
-            if (item.href === '/dashboard/whatsapp') return features?.whatsappEnabled ?? true;
-            // SMS additionally stays Pro-tier and up: the trial/Starter plans
-            // have no SMS quota at all, and the channel stays hidden until the
-            // operator enables it from the platform console.
-            if (item.href === '/dashboard/sms') {
-              return smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
-            }
-            return true;
-          }),
-        }))
-        .filter((group) => group.items.length > 0);
+  const hasAnalytics = useMemo(
+    () => access?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false,
+    [access],
+  );
+  const hasRewards = useMemo(
+    () => access?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ?? false,
+    [access],
+  );
+  const smsPageAllowed =
+    smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
 
   let activeTitle = t.layout.dashboard;
-  let activeGroup = t.nav.workspace;
+  let activeGroup = workspace === 'loyalty' ? t.nav.loyaltyWorkspace : t.nav.workspace;
   for (const group of visibleGroups) {
-    const found = group.items.find((item) => item.href === pathname);
+    const found = group.items.find((item) => isNavActive(item.href, pathname));
     if (found) {
       activeTitle = found.name;
       activeGroup = group.label;
@@ -248,7 +300,9 @@ function DashboardChrome() {
     <div className="flex h-full flex-col bg-surface">
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-line px-5">
         <Link
-          to="/dashboard/overview"
+          to="/dashboard"
+          aria-label={t.layout.dawerHome}
+          title={t.nav.backToModules}
           className="flex min-w-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
         >
           <DawerLogo className="h-8 w-auto shrink-0" />
@@ -265,6 +319,13 @@ function DashboardChrome() {
 
       <nav className="dw-scroll flex-1 overflow-y-auto px-3 py-5" aria-label={t.layout.mainNav}>
         <div className="flex flex-col gap-6">
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-[12.5px] font-semibold text-ink-muted transition-colors duration-150 hover:bg-ink/[0.045] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {t.nav.backToModules}
+          </Link>
           {visibleGroups.map((group) => (
             <div key={group.label}>
               <p className="px-3 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-ink-subtle">
@@ -273,7 +334,7 @@ function DashboardChrome() {
               <ul className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href;
+                  const active = isNavActive(item.href, pathname);
                   return (
                     <li key={item.href}>
                       <Link
@@ -338,6 +399,8 @@ function DashboardChrome() {
     </div>
   );
 
+  const sidebarContent = <SidebarContent sidebar={sidebar} />;
+
   return (
     <div className="h-screen overflow-hidden bg-surface-2 text-ink">
       <div className="flex h-full">
@@ -352,7 +415,7 @@ function DashboardChrome() {
           <div
             onClick={() => setSidebarOpen(false)}
             className={cn(
-              'absolute inset-0 bg-[#0D120B]/45 backdrop-blur-[2px] transition-opacity duration-240',
+              'absolute inset-0 bg-[#0D120B]/45 transition-opacity duration-240',
               sidebarOpen ? 'opacity-100' : 'opacity-0',
             )}
           />
@@ -365,15 +428,15 @@ function DashboardChrome() {
               sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             )}
           >
-            {sidebar}
+            {sidebarOpen ? sidebarContent : null}
           </aside>
         </div>
 
         {/* Desktop sidebar */}
-        <aside className="hidden w-[17rem] shrink-0 border-r border-line lg:block">{sidebar}</aside>
+        <aside className="hidden w-[17rem] shrink-0 border-r border-line lg:block">{sidebarContent}</aside>
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-surface/85 backdrop-blur-md">
+          <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-surface/95">
             <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
               <div className="flex min-w-0 items-center gap-3">
                 <button
@@ -385,7 +448,7 @@ function DashboardChrome() {
                 >
                   <Menu className="h-4 w-4" aria-hidden />
                 </button>
-                <Link to="/" className="lg:hidden" aria-label={t.layout.dawerHome}>
+                <Link to="/dashboard" className="lg:hidden" aria-label={t.layout.dawerHome}>
                   <DawerLogo className="h-7 w-auto" alt="" />
                 </Link>
                 <div className="hidden min-w-0 sm:block">
@@ -414,8 +477,10 @@ function DashboardChrome() {
           </header>
 
           <main className="flex-1 overflow-x-hidden overflow-y-auto">
-            <div key={pathname} className="mx-auto max-w-[84rem] animate-fade-in px-4 py-6 sm:px-6 sm:py-8">
-              <Outlet />
+            <div className="mx-auto max-w-[84rem] px-4 py-6 sm:px-6 sm:py-8">
+              <Suspense fallback={<BrandLoader fullScreen={false} />}>
+                <Outlet />
+              </Suspense>
             </div>
           </main>
         </div>
@@ -423,3 +488,7 @@ function DashboardChrome() {
     </div>
   );
 }
+
+const SidebarContent = memo(function SidebarContent({ sidebar }: { sidebar: React.ReactNode }) {
+  return <>{sidebar}</>;
+});

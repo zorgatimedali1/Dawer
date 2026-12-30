@@ -3,8 +3,8 @@
  *
  * Every page is a lazy `import()` chunk; a first click downloads, parses and
  * evaluates it before the page renders. Hovering a link for a moment is a
- * free head start, so nav links prefetch their page chunk on hover/focus,
- * and the six busiest tabs are warmed up once the shell has booted.
+ * free head start, so nav links prefetch their page chunk on hover/focus, and
+ * each workspace warms up its two busiest routes once the shell is idle.
  */
 
 const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
@@ -14,6 +14,7 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   '/auth/register': () => import('@/app/auth/register/page'),
   '/auth/forgot-password': () => import('@/app/auth/forgot-password/page'),
   '/auth/reset-password': () => import('@/app/auth/reset-password/page'),
+  '/dashboard': () => import('@/app/dashboard/hub/page'),
   '/dashboard/overview': () => import('@/app/dashboard/overview/page'),
   '/dashboard/analytics': () => import('@/app/dashboard/analytics/page'),
   '/dashboard/billing': () => import('@/app/dashboard/billing/page'),
@@ -30,19 +31,38 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   '/dashboard/whatsapp': () => import('@/app/dashboard/whatsapp/page'),
   '/dashboard/sms': () => import('@/app/dashboard/sms/page'),
   '/dashboard/loyalty': () => import('@/app/dashboard/loyalty/page'),
+  '/dashboard/loyalty/cards': () => import('@/app/dashboard/loyalty/cards/page'),
+  '/dashboard/loyalty/rewards': () => import('@/app/dashboard/loyalty/rewards/page'),
+  '/dashboard/loyalty/qr': () => import('@/app/dashboard/loyalty/qr/page'),
+  '/dashboard/loyalty/templates': () => import('@/app/dashboard/loyalty/templates/page'),
+  '/dashboard/loyalty/analytics': () => import('@/app/dashboard/loyalty/analytics/page'),
+  '/dashboard/loyalty/settings': () => import('@/app/dashboard/loyalty/settings/page'),
 };
 
-/** Most-visited tabs, warmed up right after the dashboard shell boots. */
-const COMMON_ROUTES = [
-  '/dashboard/overview',
-  '/dashboard/campaigns',
-  '/dashboard/customers',
-  '/dashboard/rewards',
-  '/dashboard/wheel',
-  '/dashboard/qr-codes',
-];
+/** Most likely next clicks inside each workspace, warmed up when idle. */
+const WORKSPACE_ROUTES: Record<'loyalty' | 'wheel', string[]> = {
+  loyalty: ['/dashboard/loyalty/cards', '/dashboard/loyalty/rewards'],
+  wheel: ['/dashboard/overview', '/dashboard/campaigns'],
+};
 
 const prefetched = new Set<string>();
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+};
+
+type NetworkInformationLike = {
+  saveData?: boolean;
+  effectiveType?: string;
+};
+
+function prefersLightNetwork(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  if (!connection) return false;
+  if (connection.saveData) return true;
+  return connection.effectiveType === 'slow-2g' || connection.effectiveType === '2g';
+}
 
 /** Starts downloading a route's chunk once per session; unknown paths no-op. */
 export function prefetchRoute(pathname: string): void {
@@ -55,13 +75,29 @@ export function prefetchRoute(pathname: string): void {
   });
 }
 
-/** Warms up the common tabs in the background; safe to call on every boot. */
-export function prefetchCommonRoutes(): void {
-  const remaining = COMMON_ROUTES.filter((path) => !prefetched.has(path));
+/** Warms up the current workspace's top routes on idle, one chunk at a time. */
+export function prefetchWorkspaceRoutes(workspace: 'loyalty' | 'wheel'): void {
+  if (prefersLightNetwork()) return;
+  const remaining = WORKSPACE_ROUTES[workspace].filter((path) => !prefetched.has(path));
   if (remaining.length === 0) return;
-  const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
-    .requestIdleCallback;
-  const run = () => remaining.forEach((path) => prefetchRoute(path));
-  if (idle) idle(run, { timeout: 4000 });
-  else window.setTimeout(run, 1500);
+
+  const idle = (window as IdleWindow).requestIdleCallback;
+  let index = 0;
+  const next = () => {
+    const path = remaining[index];
+    index += 1;
+    if (!path) return;
+    prefetchRoute(path);
+    if (index < remaining.length) schedule();
+  };
+  const schedule = () => {
+    if (idle) idle(next, { timeout: 3500 });
+    else window.setTimeout(next, 1200);
+  };
+  schedule();
+}
+
+/** Backwards-compatible alias: warms up the wheel workspace routes. */
+export function prefetchCommonRoutes(): void {
+  prefetchWorkspaceRoutes('wheel');
 }

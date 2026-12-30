@@ -1,15 +1,29 @@
-import { useMemo } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useOptionalAppContext } from '@/contexts/app-context';
-import { translations, type Dictionary, type Locale } from '@/lib/i18n';
+import {
+  ensureDictionary,
+  subscribeDictionary,
+  translations,
+  type Dictionary,
+  type Locale,
+} from '@/lib/i18n';
 
 /**
  * Translation lookup bound to the active locale. Falls back to French when no
  * provider is mounted (tests, isolated renders) so copy never falls back to a
- * raw key.
+ * raw key. English is loaded lazily on demand; until its chunk resolves the
+ * French dictionary is painted and the subscription swaps it in.
  */
 export function useT(): Dictionary {
   const locale = useLocale();
-  return useMemo(() => translations[locale], [locale]);
+  useEffect(() => {
+    void ensureDictionary(locale);
+  }, [locale]);
+  return useSyncExternalStore(
+    subscribeDictionary,
+    () => translations[locale],
+    () => translations[locale],
+  );
 }
 
 /** Active locale, French when no provider is mounted. */

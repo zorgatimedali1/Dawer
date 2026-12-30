@@ -47,7 +47,7 @@ function renderAt(path: string) {
               </RequireAuth>
             }
           />
-          <Route path="/dashboard/overview" element={<div>overview page</div>} />
+          <Route path="/dashboard" element={<div>dashboard hub</div>} />
           <Route
             path="/auth/login"
             element={
@@ -77,12 +77,11 @@ describe('route guards', () => {
     expect(screen.queryByText('secret dashboard')).not.toBeInTheDocument();
   });
 
-  it('holds the loader while the bootstrap session check is in flight', () => {
+  it('paints the dashboard shell instantly from the cached session while revalidating', () => {
     seedSession();
     stubSession(() => new Promise<Response>(() => undefined));
     renderAt('/dashboard/settings');
-    expect(screen.getByRole('status')).toBeInTheDocument();
-    expect(screen.queryByText('secret dashboard')).not.toBeInTheDocument();
+    expect(screen.getByText('secret dashboard')).toBeInTheDocument();
     expect(screen.queryByText('login form')).not.toBeInTheDocument();
   });
 
@@ -106,7 +105,7 @@ describe('route guards', () => {
     seedSession();
     stubSession(okSession);
     renderAt('/auth/login');
-    expect(await screen.findByText('overview page')).toBeInTheDocument();
+    expect(await screen.findByText('dashboard hub')).toBeInTheDocument();
     expect(screen.queryByText('login form')).not.toBeInTheDocument();
   });
 

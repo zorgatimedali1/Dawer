@@ -82,6 +82,14 @@ function clearCachedBilling(): void {
  * second, never grant anything the API would refuse.
  */
 export function DashboardBillingProvider({ children }: { children: ReactNode }) {
+  // A provider mounted higher in the route tree is reused: hub -> workspace
+  // navigation then never refetches /api/billing or flashes the shell.
+  const existing = useContext(BillingContext);
+  if (existing) return <>{children}</>;
+  return <BillingProviderInner>{children}</BillingProviderInner>;
+}
+
+function BillingProviderInner({ children }: { children: ReactNode }) {
   // Read once per mount: a stable boot snapshot so the effect below knows
   // whether a failed revalidation must clear the shell (no cache) or keep
   // the last known good plan on screen.

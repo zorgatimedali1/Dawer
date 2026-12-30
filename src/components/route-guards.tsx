@@ -5,15 +5,11 @@ import { useAppContext } from '@/contexts/app-context';
 import { BillingService } from '@/services/billing.service';
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, sessionStatus } = useAppContext();
+  const { isAuthenticated } = useAppContext();
 
-  // While the bootstrap revalidation is still deciding whether the cached
-  // session is real, hold the loader instead of flashing a dashboard that
-  // immediately 401s (or a redirect that the late 200 would undo).
-  if (sessionStatus === 'checking') {
-    return <BrandLoader />;
-  }
-
+  // A cached profile paints the shell immediately (instant first paint) while
+  // the cookie is revalidated in the background. If the session turns out to
+  // be dead, AppProvider clears the user and this guard redirects home.
   if (!isAuthenticated) {
     return <Navigate to="/" replace />;
   }
@@ -31,7 +27,7 @@ export function RedirectIfAuthenticated({ children }: { children: React.ReactNod
   }
 
   if (isAuthenticated) {
-    return <Navigate to={state?.from ?? '/dashboard/overview'} replace />;
+    return <Navigate to={state?.from ?? '/dashboard'} replace />;
   }
 
   return <>{children}</>;

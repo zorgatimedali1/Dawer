@@ -50,7 +50,7 @@ export default function RegisterPage() {
 
       login(response);
       setSuccess(t.auth.registerSuccess);
-      setTimeout(() => navigate('/dashboard/overview'), 800);
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : t.auth.registerFailed);
     } finally {

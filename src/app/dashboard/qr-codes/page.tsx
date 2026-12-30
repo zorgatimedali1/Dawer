@@ -10,7 +10,6 @@ import { useEffect, useState, type FormEvent } from 'react';import {
   Users,
   X,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import { EntityTile } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -54,12 +53,15 @@ function QrPreview({ qrCode }: { qrCode: QrCode }) {
     setDataUrl(null);
     setFailed(false);
 
-    QRCode.toDataURL(qrCode.url, {
-      errorCorrectionLevel: 'H',
-      margin: 2,
-      width: 512,
-      color: { dark: '#173344', light: '#ffffff' },
-    })
+    void import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(qrCode.url, {
+          errorCorrectionLevel: 'H',
+          margin: 2,
+          width: 512,
+          color: { dark: '#173344', light: '#ffffff' },
+        }),
+      )
       .then((url) => {
         if (!cancelled) setDataUrl(url);
       })
