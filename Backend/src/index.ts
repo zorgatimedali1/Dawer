@@ -133,16 +133,25 @@ app.get('/health', async (request, response) => {
   let lastCronAt: string | null = null;
   let lastReconcileAt: string | null = null;
   try {
-    // Heartbeats written by the cron (TTL 2 days): lastCronAt proves the
-    // trigger still fires, lastReconcileAt additionally proves a run finished.
-    const [cron, reconcile] = await Promise.all([
-      env.TOKENS.get('health:last_cron', { cacheTtl: 30 }),
-      env.TOKENS.get('health:last_reconcile', { cacheTtl: 30 }),
-    ]);
-    lastCronAt = cron ?? null;
-    lastReconcileAt = reconcile ?? null;
+    // The cron coalesces every job's heartbeat into one JSON value per tick
+    // (one KV write instead of one per job) to stay well inside the free
+    // tier's daily write allowance. Fall back to the legacy per-job keys
+    // during the first tick after a deploy.
+    const raw = await env.TOKENS.get('health:cron', { cacheTtl: 30 });
+    if (raw) {
+      const parsed = JSON.parse(raw) as { cronAt?: unknown; reconcileAt?: unknown };
+      lastCronAt = typeof parsed.cronAt === 'string' ? parsed.cronAt : null;
+      lastReconcileAt = typeof parsed.reconcileAt === 'string' ? parsed.reconcileAt : null;
+    } else {
+      const [cron, reconcile] = await Promise.all([
+        env.TOKENS.get('health:last_cron', { cacheTtl: 30 }),
+        env.TOKENS.get('health:last_reconcile', { cacheTtl: 30 }),
+      ]);
+      lastCronAt = cron ?? null;
+      lastReconcileAt = reconcile ?? null;
+    }
   } catch {
-    // Informational only — never fail the health probe over it.
+    // Informational only - never fail the health probe over it.
   }
   response.json({ success: true, status: 'ok', lastCronAt, lastReconcileAt });
 });
@@ -287,20 +296,12 @@ export async function scheduled(
   _ctx: ExecutionContext,
 ): Promise<void> {
   const heartbeat = { expirationTtl: 172_800 };
-  // Liveness first: even a failing reconciler must leave proof the trigger ran.
-  try {
-    await scheduledEnv.TOKENS.put('health:last_cron', new Date().toISOString(), heartbeat);
-  } catch (error) {
-    console.error('Cron heartbeat failed.', error);
-  }
+  const cronAt = new Date().toISOString();
+  let reconcileAt: string | null = null;
 
   try {
     await runReconcile(scheduledEnv);
-    try {
-      await scheduledEnv.TOKENS.put('health:last_reconcile', new Date().toISOString(), heartbeat);
-    } catch (error) {
-      console.error('Reconcile heartbeat failed.', error);
-    }
+    reconcileAt = new Date().toISOString();
   } catch (error) {
     console.error('Reconcile run failed.', error);
   }
@@ -309,11 +310,6 @@ export async function scheduled(
   // failure must never prevent reconciliation or crash the cron tick.
   try {
     await runRetentionAutomation(scheduledEnv);
-    try {
-      await scheduledEnv.TOKENS.put('health:last_retention', new Date().toISOString(), heartbeat);
-    } catch (error) {
-      console.error('Retention automation heartbeat failed.', error);
-    }
   } catch (error) {
     console.error('Retention automation run failed.', error);
   }
@@ -322,24 +318,27 @@ export async function scheduled(
   // failure must never prevent reconciliation or other cron jobs from running.
   try {
     await reconcileLoyalty(scheduledEnv);
-    try {
-      await scheduledEnv.TOKENS.put('health:last_loyalty_reconcile', new Date().toISOString(), heartbeat);
-    } catch (error) {
-      console.error('Loyalty reconcile heartbeat failed.', error);
-    }
   } catch (error) {
     console.error('Loyalty reconcile run failed.', error);
   }
 
   try {
     await runLoyaltyNotifications(scheduledEnv);
-    try {
-      await scheduledEnv.TOKENS.put('health:last_loyalty', new Date().toISOString(), heartbeat);
-    } catch (error) {
-      console.error('Loyalty automation heartbeat failed.', error);
-    }
   } catch (error) {
     console.error('Loyalty automation run failed.', error);
+  }
+
+  // One coalesced heartbeat write per tick: writing one key per job burned
+  // 720 KV writes/day (72% of the free tier's 1,000 writes/day) before any
+  // real traffic. Every job is isolated above, so this always runs.
+  try {
+    await scheduledEnv.TOKENS.put(
+      'health:cron',
+      JSON.stringify({ cronAt, reconcileAt }),
+      heartbeat,
+    );
+  } catch (error) {
+    console.error('Cron heartbeat failed.', error);
   }
 }
 

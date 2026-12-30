@@ -74,10 +74,25 @@ export function markAnalyticsDirty(env: Env, businessId: string): Promise<void> 
   return env.TOKENS.put(`${DIRTY_PREFIX}:${businessId}`, '1', { expirationTtl: DIRTY_TTL_SECONDS });
 }
 
-/** Best-effort stamp — losing one only re-arms the normal TTL. */
+/**
+ * Isolate-local rate limit for dirty-marker writes. Public spins can arrive in
+ * bursts; without this every spin re-puts the same marker, which burns the KV
+ * free tier's 1,000 writes/day in minutes. The marker lives 5 minutes, so a
+ * 4-minute local window skips the duplicate write while it is guaranteed live.
+ */
+const DIRTY_LOCAL_WINDOW_MS = 240_000;
+const localDirtyUntil = new Map<string, number>();
+
+/** Best-effort stamp - losing one only re-arms the normal TTL. */
 export async function markAnalyticsDirtySafe(env: Env, businessId: string): Promise<void> {
   try {
-    await markAnalyticsDirty(env, businessId);
+    const now = Date.now();
+    const localUntil = localDirtyUntil.get(businessId);
+    if (localUntil !== undefined && localUntil > now) return;
+    const key = `${DIRTY_PREFIX}:${businessId}`;
+    const existing = await env.TOKENS.get(key);
+    if (existing === null) await markAnalyticsDirty(env, businessId);
+    localDirtyUntil.set(businessId, now + DIRTY_LOCAL_WINDOW_MS);
   } catch (error) {
     console.error('analytics_dirty_mark_failed', error instanceof Error ? error.message : String(error));
   }

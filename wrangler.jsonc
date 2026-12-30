@@ -232,6 +232,16 @@
 				"limit": 20,
 				"period": 60
 			}
+		},
+		{
+			// Per-phone/per-card public loyalty throttles. Lives outside KV so
+			// a scan burst can never exhaust the daily KV write allowance.
+			"name": "LOYALTY_RATE_LIMITER",
+			"namespace_id": "92609305",
+			"simple": {
+				"limit": 3,
+				"period": 60
+			}
 		}
 	]
 }

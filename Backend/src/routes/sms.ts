@@ -148,6 +148,31 @@ function presentCampaign(row: CampaignRow) {
  * `GET /health`: pings arrive for free on the webhook and quarantine logic
  * must never depend on a sync gateway roundtrip.
  */
+/**
+ * Heartbeat callbacks can fire far more often than the 5-minute ONLINE window
+ * needs. At most one KV write per 4 minutes keeps the gateway ONLINE while
+ * preventing a chatty gateway from burning the daily KV write quota.
+ */
+const GATEWAY_HEARTBEAT_WRITE_MS = 4 * 60_000;
+let lastGatewayHeartbeatWriteAt = 0;
+
+async function recordGatewaySeen(env: Env): Promise<void> {
+  const now = Date.now();
+  if (now - lastGatewayHeartbeatWriteAt < GATEWAY_HEARTBEAT_WRITE_MS) return;
+  try {
+    const raw = await env.TOKENS.get(GATEWAY_LAST_SEEN_KEY);
+    const stored = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (Number.isFinite(stored) && now - stored < GATEWAY_HEARTBEAT_WRITE_MS) {
+      lastGatewayHeartbeatWriteAt = now;
+      return;
+    }
+    await env.TOKENS.put(GATEWAY_LAST_SEEN_KEY, String(now));
+    lastGatewayHeartbeatWriteAt = now;
+  } catch (error) {
+    console.error('sms_gateway_heartbeat_failed', error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function readGatewayState(env: Env): Promise<'ONLINE' | 'OFFLINE' | 'UNKNOWN'> {
   const raw = await env.TOKENS.get(GATEWAY_LAST_SEEN_KEY);
   if (!raw) return 'UNKNOWN';
@@ -727,7 +752,7 @@ async function handleInternalProgress(request: Request, env: Env): Promise<Respo
   const input = smsWebhookCallbackSchema.parse(await request.json());
 
   if (input.event === 'system:ping' || input.event === 'app:started') {
-    await env.TOKENS.put(GATEWAY_LAST_SEEN_KEY, String(Date.now()));
+    await recordGatewaySeen(env);
     return jsonResponse({ success: true });
   }
 

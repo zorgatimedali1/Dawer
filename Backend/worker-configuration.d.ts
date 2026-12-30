@@ -10,6 +10,7 @@ interface __BaseEnv_Env {
 	WEBHOOK_RATE_LIMITER: RateLimit;
 	PUBLIC_RATE_LIMITER: RateLimit;
 	AUTH_RATE_LIMITER: RateLimit;
+	LOYALTY_RATE_LIMITER: RateLimit;
 	STATIC_ASSETS: Fetcher;
 	APP_ENV: "development";
 	GEOFENCE_COUNTRIES: "TN";

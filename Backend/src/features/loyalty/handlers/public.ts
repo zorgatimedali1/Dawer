@@ -226,6 +226,19 @@ async function allowThrottle(
   limit: number,
   windowSeconds: number,
 ): Promise<boolean> {
+  // Production uses the Workers Rate Limiting binding: no KV quota is spent
+  // on public join/credit/reward-code traffic.
+  const limiter = (env as Env & { LOYALTY_RATE_LIMITER?: RateLimit }).LOYALTY_RATE_LIMITER;
+  if (limiter) {
+    try {
+      const { success } = await limiter.limit({ key });
+      return success;
+    } catch {
+      // Best-effort: the edge public rate limiter remains the floor.
+      return true;
+    }
+  }
+  // KV fallback for local/test environments without the binding.
   try {
     if (!env.TOKENS) return true;
     const raw = await env.TOKENS.get(key);
@@ -235,7 +248,6 @@ async function allowThrottle(
     await env.TOKENS.put(key, String(count + 1), { expirationTtl: windowSeconds });
     return true;
   } catch {
-    // Throttles are best-effort; the edge public rate limiter is the floor.
     return true;
   }
 }

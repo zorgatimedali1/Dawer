@@ -628,6 +628,19 @@ describe('loyalty public config, join and card session', () => {
 
   it('enforces phone/card throttles and Turnstile when configured', async () => {
     const { code } = await setupPublic();
+    // Production path: the Workers Rate Limiting binding handles per-phone
+    // throttles without writing to KV.
+    const rateLimit = vi.fn(async () => ({ success: false }));
+    (env as Env & { LOYALTY_RATE_LIMITER?: { limit: typeof rateLimit } }).LOYALTY_RATE_LIMITER = {
+      limit: rateLimit,
+    };
+    const limitedJoin = await join(code);
+    expect(limitedJoin.response.status).toBe(429);
+    expect(rateLimit).toHaveBeenCalledWith({
+      key: expect.stringContaining(`loyalty:throttle:join:${alice.businessId}:`),
+    });
+    (env as unknown as Record<string, unknown>).LOYALTY_RATE_LIMITER = undefined;
+
     const phoneHash = await sha256Hex('+21622123456');
     await env.TOKENS.put(`loyalty:throttle:join:${alice.businessId}:${phoneHash}`, '30');
     const throttledJoin = await join(code);

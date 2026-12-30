@@ -14,7 +14,13 @@ import type { Env } from '../types';
  * merchant restocks or edits the rewards.
  */
 const KEY_PREFIX = 'wheel-rewards:v1';
-const TTL_SECONDS = 60;
+/**
+ * Longer TTL keeps KV writes bounded (a 60s TTL rewrote the key every minute
+ * for any campaign with steady traffic, i.e. >1,400 KV writes/day on the free
+ * tier). All merchant edits and stock burns still delete the key, so the TTL
+ * is only the backstop for a lost delete; ~60s KV propagation is unchanged.
+ */
+const TTL_SECONDS = 1_800;
 /** KV-read edge cache: identical loads in one isolate skip the KV round-trip. */
 const EDGE_CACHE_SECONDS = 55;
 
