@@ -82,6 +82,53 @@ describe('overview plan features', () => {
     expect(screen.queryByTitle(/Dawer/)).toBeNull();
   });
 
+  it('renders safely when the access plan omits nested features', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/business/campaigns')) {
+        return new Response(JSON.stringify({ success: true, campaigns: [] }), { status: 200 });
+      }
+      if (url.startsWith('/api/business/rewards')) {
+        throw new Error(`Unexpected rewards request: ${url}`);
+      }
+      if (url === '/api/billing') {
+        return new Response(JSON.stringify({
+          success: true,
+          plans: [],
+          subscription: null,
+          pendingRequest: null,
+          usage: { campaigns: 0, customers: 0 },
+          access: {
+            state: 'active',
+            canManage: true,
+            startsAt: '2026-10-01T00:00:00.000Z',
+            endsAt: '2027-01-01T00:00:00.000Z',
+            plan: {
+              id: 'plan_growth',
+              name: 'Pro',
+              slug: 'growth',
+              priceCents: 4900,
+              interval: 'month',
+            },
+          },
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected analytics request: ${url}`);
+    }));
+
+    render(
+      <MemoryRouter>
+        <DashboardBillingProvider>
+          <OverviewPage />
+        </DashboardBillingProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Pro · Actif' })).toBeInTheDocument();
+    expect(screen.getByText('• 0 clients')).toBeInTheDocument();
+    expect(screen.getByText('• 0 campagnes')).toBeInTheDocument();
+  });
+
   it('shows the trial countdown and the demo video during the 7-day trial', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

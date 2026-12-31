@@ -33,13 +33,30 @@ function readSignedInUserId(): string | null {
   }
 }
 
+function hasValidCachedAccess(access: BillingAccess | undefined): access is BillingAccess {
+  const plan = access?.plan;
+  if (!plan?.slug) return false;
+  const planFeatures = plan.features;
+  if (!planFeatures || !Array.isArray(planFeatures.features)) return false;
+  if (!planFeatures.features.every((feature) => typeof feature === 'string')) return false;
+  const limits = planFeatures.limits;
+  return (
+    typeof limits?.campaigns === 'number' &&
+    Number.isFinite(limits.campaigns) &&
+    typeof limits.customers === 'number' &&
+    Number.isFinite(limits.customers)
+  );
+}
+
 function readCachedBilling(userId: string | null): CachedBilling | null {
   if (!userId) return null;
   try {
     const raw = window.localStorage.getItem(billingCacheKey(userId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedBilling> | null;
-    if (!parsed?.access?.plan?.slug || typeof parsed?.cachedAt !== 'number') return null;
+    if (!parsed || !hasValidCachedAccess(parsed.access) || typeof parsed.cachedAt !== 'number') {
+      return null;
+    }
     if (!parsed.features) return null;
     if (Date.now() - parsed.cachedAt > CACHE_TTL_MS) return null;
     return { access: parsed.access, features: parsed.features, cachedAt: parsed.cachedAt };

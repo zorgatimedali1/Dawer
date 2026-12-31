@@ -19,6 +19,7 @@ import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress, type ToastItem } from '@/components/ui/toast';
 import { useCachedResource } from '@/hooks/useCachedResource';
+import { withChunkRecovery } from '@/lib/lazy-recovery';
 import { loyaltyApi } from '../api';
 import { interpolate, type LoyaltyCopy } from '../copy';
 import { formatDateTime } from '../format';
@@ -29,7 +30,7 @@ import type {
   UiLocale,
 } from '../types';
 
-const CardDetailModal = lazy(() => import('./CardDetailModal'));
+const CardDetailModal = lazy(withChunkRecovery(() => import('./CardDetailModal')));
 const PAGE_SIZE = 25;
 
 export interface CardsTabProps {

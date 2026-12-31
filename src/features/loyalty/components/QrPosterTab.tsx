@@ -31,6 +31,7 @@ import { Modal } from '@/components/ui/modal';
 import { SkeletonCard } from '@/components/ui/skeleton';
 import type { ToastItem } from '@/components/ui/toast';
 import { cn } from '@/lib/cn';
+import { withChunkRecovery } from '@/lib/lazy-recovery';
 import { loyaltyApi } from '../api';
 import { interpolate, type LoyaltyCopy } from '../copy';
 import { errorText, publicCardUrl } from '../format';
@@ -44,7 +45,7 @@ import { ConfirmModal } from './ConfirmModal';
 
 // qrcode + poster rendering is the heaviest part of this page and only needed
 // for the live preview; load it after the QR list paints.
-const PosterStudio = lazy(() => import('./PosterStudio'));
+const PosterStudio = lazy(withChunkRecovery(() => import('./PosterStudio')));
 
 export interface QrPosterTabProps {
   program: LoyaltyProgram;

@@ -86,13 +86,14 @@ export default function OverviewPage() {
   const { access: planAccess, loading: billingLoading } = useDashboardBilling();
   const planResolved = !billingLoading && planAccess !== null;
   const hasAnalytics = planResolved
-    ? (planAccess?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false)
+    ? (planAccess?.plan?.features?.features?.some((feature) => /analytics/i.test(feature)) ?? false)
     : false;
   // The rewards management module rides the "Gestion des récompenses" plan
   // string (Pro+): trial/Starter accounts get a 403 on the rewards API, so the
   // overview loader skips the fetch entirely instead of blanking the page.
   const hasRewards = planResolved
-    ? (planAccess?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ?? false)
+    ? (planAccess?.plan?.features?.features?.some((feature) => /récompenses?|rewards?/i.test(feature)) ??
+      false)
     : false;
 
   const {

@@ -137,6 +137,64 @@ describe('billing service', () => {
     expect(billing.usage).toEqual({ campaigns: 3, customers: 892 });
   });
 
+  it('normalizes the active access plan shape when nested plan features are missing', async () => {
+    mockFetch(() =>
+      jsonResponse({
+        success: true,
+        plans: [],
+        subscription: null,
+        access: {
+          state: 'active',
+          canManage: true,
+          startsAt: null,
+          endsAt: null,
+          plan: {
+            id: 'plan_pro',
+            name: 'Pro',
+            slug: 'growth',
+            priceCents: 4900,
+            interval: 'month',
+          },
+        },
+        pendingRequest: null,
+        usage: { campaigns: 0, customers: 0 },
+      }),
+    );
+
+    const billing = await BillingService.get();
+
+    expect(billing.access.plan.slug).toBe('growth');
+    expect(billing.access.plan.features).toEqual({
+      limits: { campaigns: 0, customers: 0 },
+      features: [],
+    });
+  });
+
+  it('falls back to the starter plan when access has no plan', async () => {
+    mockFetch(() =>
+      jsonResponse({
+        success: true,
+        plans: [],
+        subscription: null,
+        access: {
+          state: 'active',
+          canManage: true,
+          startsAt: null,
+          endsAt: null,
+          plan: null,
+        },
+        pendingRequest: null,
+        usage: { campaigns: 0, customers: 0 },
+      }),
+    );
+
+    const billing = await BillingService.get();
+
+    expect(billing.access.plan.slug).toBe('starter');
+    expect(billing.access.plan.features.limits).toEqual({ campaigns: -1, customers: 200 });
+    expect(billing.access.plan.features.features).toEqual([]);
+  });
+
   it('records the plan slug and returns the owner WhatsApp link', async () => {
     const spy = mockFetch(() =>
       jsonResponse({

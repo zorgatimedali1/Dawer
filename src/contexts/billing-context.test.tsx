@@ -118,6 +118,25 @@ describe('billing cache hydration', () => {
     expect(screen.getByText('checking|no-access|no-features')).toBeInTheDocument();
   });
 
+  it('rejects a cache whose access plan is missing nested features and refetches', async () => {
+    window.localStorage.setItem('campaign-engage-auth', JSON.stringify({ user: { id: 'user-1' } }));
+    const malformedAccess = {
+      ...access,
+      plan: {
+        id: 'plan_pro',
+        name: 'Pro',
+        slug: 'growth',
+        priceCents: 4900,
+        interval: 'month',
+      },
+    };
+    writeCache('user-1', { access: malformedAccess, features, cachedAt: Date.now() });
+    renderWithBilling(async () => json(billingResponse()));
+
+    expect(screen.getByText('checking|no-access|no-features')).toBeInTheDocument();
+    expect(await screen.findByText('ready|Pro|wa:1')).toBeInTheDocument();
+  });
+
   it('ignores another account cache (per-user keying)', () => {
     window.localStorage.setItem('campaign-engage-auth', JSON.stringify({ user: { id: 'user-2' } }));
     writeCache('user-1', { access, features, cachedAt: Date.now() });

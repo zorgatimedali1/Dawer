@@ -121,9 +121,9 @@ function DashboardChrome() {
     }
 
     const hasAnalytics =
-      access?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false;
+      access?.plan?.features?.features?.some((feature) => /analytics/i.test(feature)) ?? false;
     const hasRewards =
-      access?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ??
+      access?.plan?.features?.features?.some((feature) => /récompenses?|rewards?/i.test(feature)) ??
       false;
     const smsPageAllowed =
       smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
@@ -219,15 +219,17 @@ function DashboardChrome() {
   const isBillingPage = pathname === '/dashboard/billing';
   const isDemoPage = pathname === '/dashboard/demo';
   const hasAnalytics = useMemo(
-    () => access?.plan.features.features.some((feature) => /analytics/i.test(feature)) ?? false,
+    () => access?.plan?.features?.features?.some((feature) => /analytics/i.test(feature)) ?? false,
     [access],
   );
   const hasRewards = useMemo(
-    () => access?.plan.features.features.some((feature) => /récompenses?|rewards?/i.test(feature)) ?? false,
+    () =>
+      access?.plan?.features?.features?.some((feature) => /récompenses?|rewards?/i.test(feature)) ??
+      false,
     [access],
   );
   const smsPageAllowed =
-    smsAllowedForPlan(access?.plan.slug ?? null) && (features?.smsEnabled ?? true);
+    smsAllowedForPlan(access?.plan?.slug ?? null) && (features?.smsEnabled ?? true);
 
   let activeTitle = t.layout.dashboard;
   let activeGroup = workspace === 'loyalty' ? t.nav.loyaltyWorkspace : t.nav.workspace;

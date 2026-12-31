@@ -15,16 +15,14 @@ export function isChunkLoadError(error: unknown): boolean {
 }
 
 /**
- * `lazy()` with self-healing for stale-tab chunk 404s. When a chunk import
- * fails, reload the page once so the browser picks up the current index.html
- * and its matching chunks; the sessionStorage flag stops a reload loop if the
- * failure is something else. On the second failure the error surfaces to the
- * route error boundary as usual.
+ * Wraps a dynamic import with self-healing for stale-tab chunk 404s. When a
+ * chunk import fails, reload the page once so the browser picks up the current
+ * index.html and its matching chunks; the sessionStorage flag stops a reload
+ * loop if the failure is something else. On the second failure the error
+ * surfaces to the nearest error boundary as usual.
  */
-export function lazyWithRecovery<T extends ComponentType<Record<string, never>>>(
-  loader: () => Promise<{ default: T }>,
-): LazyExoticComponent<T> {
-  return lazy(async () => {
+export function withChunkRecovery<T>(loader: () => Promise<T>): () => Promise<T> {
+  return async () => {
     try {
       const module = await loader();
       // Fresh chunks loaded: clear the loop guard for the next incident.
@@ -35,9 +33,19 @@ export function lazyWithRecovery<T extends ComponentType<Record<string, never>>>
         window.sessionStorage.setItem(RELOADED_FLAG, '1');
         window.location.reload();
         // Suspend forever while the reload tears the page down.
-        return new Promise<never>(() => {});
+        return new Promise<T>(() => {});
       }
       throw error;
     }
-  });
+  };
+}
+
+/**
+ * `lazy()` with the chunk-recovery guard, for route-level and nested lazy
+ * components alike.
+ */
+export function lazyWithRecovery<T extends ComponentType<Record<string, never>>>(
+  loader: () => Promise<{ default: T }>,
+): LazyExoticComponent<T> {
+  return lazy(withChunkRecovery(loader));
 }

@@ -81,12 +81,31 @@ export interface BillingState {
   features: MarketingFeatures;
 }
 
-function mapPlan(plan: Plan): Plan {
+type RawPlan = Omit<Plan, 'features'> & {
+  features?: {
+    limits?: Partial<PlanLimits> | null;
+    features?: unknown;
+  } | null;
+};
+
+type RawAccess = Omit<BillingAccess, 'plan'> & { plan?: RawPlan | null };
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function mapPlan(plan: RawPlan): Plan {
+  const limits = plan.features?.limits;
   return {
     ...plan,
     features: {
-      limits: plan.features?.limits ?? { campaigns: 0, customers: 0 },
-      features: plan.features?.features ?? [],
+      limits: {
+        campaigns: finiteNumber(limits?.campaigns) ?? 0,
+        customers: finiteNumber(limits?.customers) ?? 0,
+      },
+      features: Array.isArray(plan.features?.features)
+        ? plan.features.features.filter((feature): feature is string => typeof feature === 'string')
+        : [],
     },
   };
 }
@@ -95,12 +114,12 @@ export class BillingService {
   static async get(): Promise<BillingState> {
     const result = await apiRequest<{
       success: boolean;
-      plans: Plan[];
+      plans?: RawPlan[] | null;
       subscription: Subscription | null;
-      access?: BillingAccess | undefined;
+      access?: RawAccess | null;
       pendingRequest: PendingRequest | null;
-      usage: BillingState['usage'];
-      features?: MarketingFeatures | undefined;
+      usage?: BillingState['usage'] | null;
+      features?: MarketingFeatures | null;
     }>('GET', '/api/billing', undefined, 'Unable to load billing.');
 
     const plans = (result.plans ?? []).map(mapPlan);
@@ -112,17 +131,20 @@ export class BillingService {
       interval: '3_months',
       features: { limits: { campaigns: -1, customers: 200 }, features: [] },
     };
+    const access = result.access
+      ? { ...result.access, plan: mapPlan(result.access.plan ?? starter) }
+      : {
+          state: 'none' as const,
+          canManage: false,
+          startsAt: null,
+          endsAt: null,
+          plan: starter,
+        };
 
     return {
       plans,
       subscription: result.subscription ?? null,
-      access: result.access ?? {
-        state: 'none',
-        canManage: false,
-        startsAt: null,
-        endsAt: null,
-        plan: starter,
-      },
+      access,
       pendingRequest: result.pendingRequest ?? null,
       usage: result.usage ?? { campaigns: 0, customers: 0 },
       features: {
