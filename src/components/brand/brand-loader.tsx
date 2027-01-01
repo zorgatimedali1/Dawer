@@ -1,12 +1,13 @@
 import { DawerLogo } from '@/components/brand/dawer-logo';
 import { cn } from '@/lib/cn';
+import { useT } from '@/hooks/use-t';
 
 /**
  * Branded route-level loader. Used as the Suspense fallback and wherever a
  * first paint needs the product identity before data arrives.
  */
 export function BrandLoader({
-  label = 'Loading',
+  label,
   className,
   fullScreen = true,
 }: {
@@ -14,6 +15,9 @@ export function BrandLoader({
   className?: string;
   fullScreen?: boolean;
 }) {
+  const t = useT();
+  const text = label ?? t.loader.loading;
+
   return (
     <div
       role="status"
@@ -30,7 +34,7 @@ export function BrandLoader({
           <span className="block h-full w-1/2 rounded-full bg-brand-500 motion-safe:animate-[dw-loader_1.1s_ease-in-out_infinite] dark:bg-brand-400" />
         </span>
       </div>
-      <p className="text-[12.5px] font-medium text-ink-subtle">{label}</p>
+      <p className="text-[12.5px] font-medium text-ink-subtle">{text}</p>
     </div>
   );
 }

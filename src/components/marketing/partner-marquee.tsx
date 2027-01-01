@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Pause, Play } from 'lucide-react';
 import { PartnersService, type Partner } from '@/services/partners.service';
 import { useT } from '@/hooks/use-t';
 
@@ -26,6 +27,7 @@ interface PartnerMarqueeProps {
 export function PartnerMarquee({ partners: preloaded }: PartnerMarqueeProps) {
   const t = useT();
   const [partners, setPartners] = useState<Partner[] | null>(preloaded ?? null);
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     if (preloaded !== undefined) return;
@@ -64,7 +66,10 @@ export function PartnerMarquee({ partners: preloaded }: PartnerMarqueeProps) {
       </div>
 
       <div className="group relative mt-10 overflow-hidden mask-fade-x">
-        <ul className="flex w-max animate-marquee-slow list-none motion-reduce:animate-none group-hover:[animation-play-state:paused]">
+        <ul
+          className="flex w-max animate-marquee-slow list-none motion-reduce:animate-none group-hover:[animation-play-state:paused] group-focus-within:[animation-play-state:paused]"
+          style={paused ? { animationPlayState: 'paused' } : undefined}
+        >
           {track.map((partner, index) => (
             <li
               key={`${partner.id}-${index}`}
@@ -76,11 +81,29 @@ export function PartnerMarquee({ partners: preloaded }: PartnerMarqueeProps) {
                 alt={partner.name}
                 loading="lazy"
                 draggable={false}
-                className="h-10 w-auto max-w-[170px] object-contain transition duration-300 ease-swift sm:h-12 sm:max-w-[230px]"
+                className="h-10 w-auto max-w-[170px] object-contain transition-[opacity,transform] duration-320 ease-swift sm:h-12 sm:max-w-[230px]"
               />
             </li>
           ))}
         </ul>
+      </div>
+
+      {/* WCAG 2.2.2: moving content gets an explicit pause/play control, in
+          addition to hover/focus pause and the reduced-motion freeze. */}
+      <div className="mt-6 flex justify-center">
+        <button
+          type="button"
+          onClick={() => setPaused((current) => !current)}
+          aria-pressed={paused}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-elevated px-3 text-[12px] font-medium text-ink-muted shadow-xs transition-colors duration-180 ease-swift hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface pointer-coarse:h-11"
+        >
+          {paused ? (
+            <Play className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <Pause className="h-3.5 w-3.5" aria-hidden />
+          )}
+          {paused ? t.common.resumeScrolling : t.common.pauseScrolling}
+        </button>
       </div>
     </section>
   );

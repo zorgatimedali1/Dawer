@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cn } from '@/lib/cn';
+import { useT } from '@/hooks/use-t';
 
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
@@ -48,7 +49,8 @@ export function SkeletonCard({ className }: { className?: string }) {
 }
 
 /** Full-area loader used while a route segment resolves. */
-export function LoadingScreen({ label = 'Loading', className }: { label?: string; className?: string }) {
+export function LoadingScreen({ label, className }: { label?: string; className?: string }) {
+  const t = useT();
   return (
     <div
       role="status"
@@ -59,7 +61,7 @@ export function LoadingScreen({ label = 'Loading', className }: { label?: string
         <span className="absolute inset-0 rounded-full border-2 border-line" />
         <span className="absolute inset-0 animate-spin-slow rounded-full border-2 border-transparent border-t-brand-500 motion-reduce:animate-none" />
       </span>
-      <p className="text-[13px] font-medium text-ink-subtle">{label}</p>
+      <p className="text-[13px] font-medium text-ink-subtle">{label ?? t.loader.loading}</p>
     </div>
   );
 }

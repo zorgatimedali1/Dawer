@@ -369,56 +369,63 @@ export default function LoyaltyPublicPage() {
         </header>
 
         <main className="flex flex-1 flex-col px-4 pb-12 pt-4">
-          {phase === 'loading-config' && <LoadingState text={t.loading} palette={palette} />}
+          {/* One keyed wrapper per phase so loading → join → card each enter
+              with a short, consistent rise/fade instead of hard-swapping. */}
+          <div
+            key={phase}
+            className="flex flex-1 flex-col animate-slide-up motion-reduce:animate-none"
+          >
+            {phase === 'loading-config' && <LoadingState text={t.loading} palette={palette} />}
 
-          {phase === 'checking' && <LoadingState text={loadingText} palette={palette} />}
+            {phase === 'checking' && <LoadingState text={loadingText} palette={palette} />}
 
-          {phase === 'not-found' && (
-            <NotFoundState title={t.notFoundTitle} body={t.notFoundBody} palette={palette} />
-          )}
+            {phase === 'not-found' && (
+              <NotFoundState title={t.notFoundTitle} body={t.notFoundBody} palette={palette} />
+            )}
 
-          {phase === 'error' && (
-            <ErrorState
-              title={t.errorTitle}
-              body={errorIsNetwork ? t.networkError : t.unexpectedError}
-              retryLabel={t.retry}
-              palette={palette}
-              onRetry={handleRetry}
-            />
-          )}
+            {phase === 'error' && (
+              <ErrorState
+                title={t.errorTitle}
+                body={errorIsNetwork ? t.networkError : t.unexpectedError}
+                retryLabel={t.retry}
+                palette={palette}
+                onRetry={handleRetry}
+              />
+            )}
 
-          {phase === 'join' && config && (
-            <JoinScreen
-              code={code}
-              program={config.program}
-              business={config.business}
-              qr={config.qr}
-              turnstileSiteKey={config.turnstileSiteKey}
-              locale={locale}
-              t={t}
-              palette={palette}
-              showExpiredNotice={sessionExpiredNotice}
-              onJoined={handleJoined}
-            />
-          )}
+            {phase === 'join' && config && (
+              <JoinScreen
+                code={code}
+                program={config.program}
+                business={config.business}
+                qr={config.qr}
+                turnstileSiteKey={config.turnstileSiteKey}
+                locale={locale}
+                t={t}
+                palette={palette}
+                showExpiredNotice={sessionExpiredNotice}
+                onJoined={handleJoined}
+              />
+            )}
 
-          {phase === 'card' && config && card && token && (
-            <CardScreen
-              code={code}
-              token={token}
-              card={card}
-              program={config.program}
-              business={config.business}
-              qr={config.qr}
-              turnstileSiteKey={config.turnstileSiteKey}
-              locale={locale}
-              t={t}
-              palette={palette}
-              onCardChange={setCard}
-              onSessionInvalid={handleSessionInvalid}
-              onSwitchCard={handleSwitchCard}
-            />
-          )}
+            {phase === 'card' && config && card && token && (
+              <CardScreen
+                code={code}
+                token={token}
+                card={card}
+                program={config.program}
+                business={config.business}
+                qr={config.qr}
+                turnstileSiteKey={config.turnstileSiteKey}
+                locale={locale}
+                t={t}
+                palette={palette}
+                onCardChange={setCard}
+                onSessionInvalid={handleSessionInvalid}
+                onSwitchCard={handleSwitchCard}
+              />
+            )}
+          </div>
         </main>
       </div>
     </div>

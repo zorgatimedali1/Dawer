@@ -143,7 +143,7 @@ export default function PlatformLayout() {
                             <span
                               aria-hidden
                               className={cn(
-                                'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-500 transition-all duration-240 ease-swift dark:bg-brand-400',
+                                'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-500 transition-[opacity,transform] duration-240 ease-swift motion-reduce:transition-none dark:bg-brand-400',
                                 isActive ? 'opacity-100' : 'scale-y-0 opacity-0',
                               )}
                             />
@@ -179,7 +179,7 @@ export default function PlatformLayout() {
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-elevated hover:text-danger-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 dark:hover:text-danger-300"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-elevated hover:text-danger-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 dark:hover:text-danger-300 pointer-coarse:h-11 pointer-coarse:w-11"
             aria-label="Sign out"
             title="Sign out"
           >

@@ -41,13 +41,13 @@ export function ThemeToggle({ className }: { className?: string }) {
       >
         <SunMedium
           className={cn(
-            'absolute h-3.5 w-3.5 transition-all duration-240',
+            'absolute h-3.5 w-3.5 transition-[opacity,transform] duration-240 ease-swift motion-reduce:transition-none',
             isDark ? 'scale-0 opacity-0' : 'scale-100 opacity-100',
           )}
         />
         <Moon
           className={cn(
-            'absolute h-3.5 w-3.5 transition-all duration-240',
+            'absolute h-3.5 w-3.5 transition-[opacity,transform] duration-240 ease-swift motion-reduce:transition-none',
             isDark ? 'scale-100 opacity-100' : 'scale-0 opacity-0',
           )}
         />

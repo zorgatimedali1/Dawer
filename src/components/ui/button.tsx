@@ -80,7 +80,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
         'active:scale-[0.985] motion-reduce:active:scale-100',
         'disabled:pointer-events-none disabled:opacity-55',
-        iconOnly && 'px-0',
+        // Touch devices: keep a 44px comfortable hit target without changing
+        // the compact desktop sizing.
+        'pointer-coarse:min-h-11',
+        iconOnly && 'px-0 pointer-coarse:min-w-11',
         buttonSizes[size],
         buttonVariants[variant],
         className,

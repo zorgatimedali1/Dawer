@@ -18,6 +18,9 @@ export const common = {
   inactive: 'Inactif',
   yes: 'Oui',
   no: 'Non',
+  notifications: 'Notifications',
+  pauseScrolling: 'Mettre en pause le défilement',
+  resumeScrolling: 'Reprendre le défilement',
 } as const;
 
 export const nav = {

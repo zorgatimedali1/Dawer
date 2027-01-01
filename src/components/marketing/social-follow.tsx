@@ -33,7 +33,7 @@ export function SocialFollow() {
               target="_blank"
               rel="noreferrer"
               aria-label={social.label}
-              className="flex aspect-[4/3] items-center justify-center rounded-xl border border-line bg-elevated text-ink shadow-card transition-[border-color,box-shadow,transform] duration-180 ease-swift hover:-translate-y-0.5 hover:border-brand-500/50 hover:text-brand-700 hover:shadow-lift dark:hover:text-accent-bright"
+              className="flex aspect-[4/3] items-center justify-center rounded-xl border border-line bg-elevated text-ink shadow-card transition-[border-color,box-shadow,transform] duration-180 ease-swift hover:-translate-y-0.5 hover:border-brand-500/50 hover:text-brand-700 hover:shadow-lift motion-reduce:hover:translate-y-0 dark:hover:text-accent-bright"
             >
               <social.icon aria-hidden className="h-7 w-7" />
             </a>

@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { BrandLoader } from '@/components/brand/brand-loader';
+import { RouteProgress } from '@/components/ui/route-progress';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { DawerLogo } from '@/components/brand/dawer-logo';
@@ -195,7 +195,32 @@ function DashboardChrome() {
   useEffect(() => {
     if (!sidebarOpen) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSidebarOpen(false);
+      if (event.key === 'Escape') {
+        setSidebarOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      // Keep focus inside the open drawer while it is modal on mobile.
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || active === drawer) {
+          event.preventDefault();
+          last?.focus();
+        }
+      } else if (active === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -316,7 +341,7 @@ function DashboardChrome() {
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
-          className="-mr-1.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-ink/[0.06] hover:text-ink lg:hidden"
+          className="-mr-1.5 inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-ink/[0.06] hover:text-ink lg:hidden pointer-coarse:h-11 pointer-coarse:w-11"
           aria-label={t.layout.closeSidebar}
         >
           <X className="h-4 w-4" aria-hidden />
@@ -349,7 +374,7 @@ function DashboardChrome() {
                         onMouseEnter={() => prefetchRoute(item.href)}
                         onFocus={() => prefetchRoute(item.href)}
                         className={cn(
-                          'group relative flex items-center gap-3 rounded-lg py-2 pl-3 pr-2.5 text-[13.5px] font-medium',
+                          'group relative flex items-center gap-3 rounded-lg py-2 pl-3 pr-2.5 text-[13.5px] font-medium pointer-coarse:min-h-11',
                           'transition-[background-color,color] duration-180 ease-swift',
                           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface',
                           active
@@ -361,7 +386,7 @@ function DashboardChrome() {
                         <span
                           aria-hidden
                           className={cn(
-                            'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-500 transition-all duration-240 ease-swift dark:bg-brand-400',
+                            'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-500 transition-[opacity,transform] duration-240 ease-swift motion-reduce:transition-none dark:bg-brand-400',
                             active ? 'opacity-100' : 'scale-y-0 opacity-0',
                           )}
                         />
@@ -395,7 +420,7 @@ function DashboardChrome() {
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-elevated hover:text-danger-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 dark:hover:text-danger-300"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors duration-150 hover:bg-elevated hover:text-danger-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 dark:hover:text-danger-300 pointer-coarse:h-11 pointer-coarse:w-11"
             aria-label={t.layout.logout} title={t.layout.logout}
           >
             <LogOut className="h-4 w-4" aria-hidden />
@@ -430,11 +455,12 @@ function DashboardChrome() {
             tabIndex={-1}
             className={cn(
               'absolute inset-y-0 left-0 w-[17rem] border-r border-line shadow-pop focus:outline-none',
-              'transition-transform duration-280 ease-swift motion-reduce:transition-none',
+              'transition-transform duration-320 ease-swift motion-reduce:transition-none',
               sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             )}
           >
-            {sidebarOpen ? sidebarContent : null}
+            {/* Kept mounted so the slide-out keeps its content while closing. */}
+            {sidebarContent}
           </aside>
         </div>
 
@@ -449,7 +475,7 @@ function DashboardChrome() {
                   ref={hamburgerRef}
                   type="button"
                   onClick={() => setSidebarOpen(true)}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line text-ink-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink lg:hidden"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line text-ink-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink lg:hidden pointer-coarse:h-11 pointer-coarse:w-11"
                   aria-label={t.layout.openSidebar}
                 >
                   <Menu className="h-4 w-4" aria-hidden />
@@ -482,12 +508,12 @@ function DashboardChrome() {
             </div>
           </header>
 
-          <main className="flex-1 overflow-x-hidden overflow-y-auto">
-            <div className="mx-auto max-w-[84rem] px-4 py-6 sm:px-6 sm:py-8">
-              <Suspense fallback={<BrandLoader fullScreen={false} />}>
+          <main className="relative flex-1 overflow-x-hidden overflow-y-auto">
+            <Suspense fallback={<RouteProgress />}>
+              <div className="mx-auto max-w-[84rem] px-4 py-6 sm:px-6 sm:py-8">
                 <Outlet />
-              </Suspense>
-            </div>
+              </div>
+            </Suspense>
           </main>
         </div>
       </div>

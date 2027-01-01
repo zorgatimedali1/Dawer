@@ -10,8 +10,8 @@ export default function AuthLayout() {
       {/* Ambient brand wash. Decorative only. */}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="dw-grid-fade absolute inset-0" />
-        <div className="absolute -left-32 -top-40 h-[26rem] w-[26rem] rounded-full bg-brand-500/18 blur-3xl" />
-        <div className="absolute -bottom-48 -right-24 h-[24rem] w-[24rem] rounded-full bg-brand-400/14 blur-3xl dark:bg-brand-500/12" />
+        <div className="dw-glow-500 absolute -left-32 -top-40 h-[26rem] w-[26rem]" />
+        <div className="dw-glow-400 absolute -bottom-48 -right-24 h-[24rem] w-[24rem]" />
       </div>
 
       <div className="relative w-full max-w-[26rem]">

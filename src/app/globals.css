@@ -19,16 +19,19 @@
 
   --ink: 23 32 20; /* #172014 */
   --ink-muted: 102 112 95; /* #66705F */
-  --ink-subtle: 138 147 130; /* #8A9382 */
+  /* 4.94:1 on white and 4.63:1 on surface-2 — passes AA for small labels. */
+  --ink-subtle: 106 115 100; /* #6A7364 */
   --ink-inverse: 255 255 255; /* #FFFFFF */
 
-  --accent: 125 171 75; /* #7DAB4B */
+  /* One step darker than brand-500 so focus rings and accent borders clear
+     the 3:1 non-text contrast minimum on light surfaces (3.34:1 on white). */
+  --accent: 110 153 63; /* #6E993F */
   --accent-hover: 110 153 63; /* #6E993F */
   --accent-bright: 165 207 104; /* #A5CF68 */
   --accent-soft: 234 242 221; /* #EAF2DD */
   --accent-ink: 13 18 11; /* #0D120B — text placed on a filled brand surface */
 
-  --focus-ring: 125 171 75;
+  --focus-ring: 110 153 63;
   --shadow-color: 23 32 20;
 
   /* Data-visualisation hues. Green leads; blue and amber separate the
@@ -173,6 +176,25 @@ p {
     -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 20%, transparent 78%);
     mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 20%, transparent 78%);
   }
+
+  /* Ambient brand washes as static radial gradients. These replace large
+     `filter: blur(64px)` blobs, which forced expensive off-screen repaints on
+     low-end mobile GPUs for the exact same soft halo. */
+  .dw-glow-400 {
+    background: radial-gradient(closest-side, rgb(165 207 104 / 0.34), transparent 78%);
+  }
+
+  .dw-glow-500 {
+    background: radial-gradient(closest-side, rgb(110 153 63 / 0.28), transparent 78%);
+  }
+
+  .dark .dw-glow-400 {
+    background: radial-gradient(closest-side, rgb(165 207 104 / 0.22), transparent 78%);
+  }
+
+  .dark .dw-glow-500 {
+    background: radial-gradient(closest-side, rgb(125 171 75 / 0.24), transparent 78%);
+  }
 }
 
 @layer utilities {
@@ -207,6 +229,16 @@ p {
   }
   100% {
     transform: translateX(200%);
+  }
+}
+
+/* Slim route progress sweep for lazy-loaded dashboard routes. */
+@keyframes dw-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
   }
 }
 

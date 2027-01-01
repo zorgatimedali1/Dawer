@@ -925,16 +925,16 @@ function FeatureSwitchRow({
         onClick={() => onToggle(!checked)}
         className={
           checked
-            ? 'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-brand-500 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60'
-            : 'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-line-strong transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60'
+            ? 'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-brand-500 transition-colors duration-180 ease-swift motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60'
+            : 'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-line-strong transition-colors duration-180 ease-swift motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60'
         }
       >
         <span
           aria-hidden
           className={
             checked
-              ? 'inline-block h-5 w-5 translate-x-[22px] rounded-full bg-white shadow transition-transform duration-200'
-              : 'inline-block h-5 w-5 translate-x-0.5 rounded-full bg-white shadow transition-transform duration-200'
+              ? 'inline-block h-5 w-5 translate-x-[22px] rounded-full bg-white shadow transition-transform duration-180 ease-swift motion-reduce:transition-none'
+              : 'inline-block h-5 w-5 translate-x-0.5 rounded-full bg-white shadow transition-transform duration-180 ease-swift motion-reduce:transition-none'
           }
         />
       </button>

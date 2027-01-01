@@ -22,6 +22,9 @@ export const common: D<typeof frDict.common> = {
   inactive: 'Inactive',
   yes: 'Yes',
   no: 'No',
+  notifications: 'Notifications',
+  pauseScrolling: 'Pause scrolling',
+  resumeScrolling: 'Resume scrolling',
 };
 
 export const nav: D<typeof frDict.nav> = {

@@ -336,7 +336,7 @@ describe('home FAQ section', () => {
     expect(screen.getByText(/Créez votre espace marchand/)).toBeInTheDocument();
   });
 
-  it('toggles answers on click, one open at a time', () => {
+  it('toggles answers on click, one open at a time', async () => {
     renderHome();
 
     const second = screen.getByRole('button', { name: /Combien de temps/ });
@@ -345,7 +345,8 @@ describe('home FAQ section', () => {
     expect(screen.queryByText(/Créez votre espace marchand/)).toBeNull();
 
     fireEvent.click(second);
-    expect(screen.queryByText(/concevez votre roue/)).toBeNull();
+    // The answer collapses before it is unmounted from the DOM.
+    await waitFor(() => expect(screen.queryByText(/concevez votre roue/)).toBeNull());
   });
 });
 

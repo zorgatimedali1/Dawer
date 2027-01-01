@@ -60,7 +60,7 @@ export function Tabs({ value, onChange, items, className, 'aria-label': ariaLabe
             disabled={item.disabled}
             onClick={() => onChange(item.value)}
             className={cn(
-              'group relative inline-flex items-center gap-2 whitespace-nowrap px-3 py-2.5 text-[13.5px] font-medium',
+              'group relative inline-flex items-center gap-2 whitespace-nowrap px-3 py-2.5 text-[13.5px] font-medium pointer-coarse:min-h-11',
               'transition-colors duration-180 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-inset',
               'disabled:cursor-not-allowed disabled:opacity-50',
               selected ? 'text-ink' : 'text-ink-muted hover:text-ink',
@@ -99,7 +99,7 @@ export function TabPanel({ value, active, idPrefix = 'tab', className, children 
       role="tabpanel"
       aria-labelledby={`${idPrefix}-${value}`}
       tabIndex={0}
-      className={cn('animate-slide-up focus-visible:outline-none', className)}
+      className={cn('animate-slide-up motion-reduce:animate-none focus-visible:outline-none', className)}
     >
       {children}
     </div>

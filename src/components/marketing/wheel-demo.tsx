@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import { PrizeWheel, type WheelSegment } from '@/components/wheel/prize-wheel';
 import { type WheelTheme } from '@/lib/wheel-theme';
 import { useT } from '@/hooks/use-t';
@@ -44,21 +44,17 @@ const DEMO_THEME: WheelTheme = {
 };
 
 /**
- * Idle pace of the hero wheel: 1 "vitesse" = 60°/s, and 0.25 vitesse keeps the
- * showcase turning extra slow (one full revolution every 24s).
- */
-const DEMO_SPEED = 0.25;
-const DEMO_BASE_DPS = 60;
-
-/**
  * The landing hero centerpiece: the actual `PrizeWheel` renderer used on the
  * public play page, drifting on its own at a slow steady pace so visitors see
  * the product experience (QR scan → wheel → coupon) without touching it.
+ *
+ * The idle roll is a CSS keyframe on the rotor (`wheel-idle`, one turn every
+ * 24s = the old 15°/s pace) so it runs on the compositor with zero React
+ * re-renders per frame, and `motion-reduce:animate-none` freezes it for users
+ * who ask for reduced motion.
  */
 export function WheelDemo() {
   const t = useT();
-  const [rotation, setRotation] = useState(0);
-  const rafRef = useRef<number | null>(null);
 
   const labels = useMemo(
     () => DEMO_SEGMENTS.map((segment) => t.landing[segment.key]),
@@ -80,47 +76,18 @@ export function WheelDemo() {
     [labels],
   );
 
-  // Continuous slow roll driven by a delta-time RAF loop (frame-rate
-  // independent). The rotor transition is severed so the transform tracks the
-  // requested angle every frame instead of easing after it.
-  useEffect(() => {
-    if (
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
-    let previous: number | null = null;
-    let cancelled = false;
-    const tick = (now: number) => {
-      if (cancelled) return;
-      if (previous !== null) {
-        const seconds = (now - previous) / 1000;
-        if (seconds > 0) {
-          setRotation((current) => current + DEMO_BASE_DPS * DEMO_SPEED * seconds);
-        }
-      }
-      previous = now;
-      rafRef.current = window.requestAnimationFrame(tick);
-    };
-    rafRef.current = window.requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
   return (
     <div className="flex flex-col items-center">
       <div className="relative w-full max-w-[400px]">
         <PrizeWheel
           segments={segments}
-          rotation={rotation}
+          rotation={0}
           spinning={false}
           transitionMs={0}
           testId="landing-wheel-demo"
           theme={DEMO_THEME}
           wrapperClassName="cf-wheel-float"
+          rotorClassName="animate-wheel-idle motion-reduce:animate-none"
         />
 
         {/* Floating prize hints framing the wheel (decorative). */}

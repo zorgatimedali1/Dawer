@@ -42,7 +42,7 @@ export default {
           400: '#A5CF68',
           500: '#7DAB4B',
           600: '#6E993F',
-          700: '#5B7F33',
+          700: '#4F7029',
           800: '#486529',
           900: '#3A5023',
           950: '#1F2C12',
@@ -206,6 +206,11 @@ export default {
         'spin-slow': {
           to: { transform: 'rotate(360deg)' },
         },
+        // Continuous slow idle roll for the landing hero wheel (one turn / 24s,
+        // matching the old 15°/s RAF loop) driven entirely on the compositor.
+        'wheel-idle': {
+          to: { transform: 'rotate(360deg)' },
+        },
         'bar-grow': {
           from: { transform: 'scaleX(0)' },
           to: { transform: 'scaleX(1)' },
@@ -230,11 +235,18 @@ export default {
         'chart-draw': 'chart-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) both',
         'pulse-ring': 'pulse-ring 2s cubic-bezier(0.22, 1, 0.36, 1) infinite',
         'spin-slow': 'spin-slow 1.6s linear infinite',
+        'wheel-idle': 'wheel-idle 24s linear infinite',
         'bar-grow': 'bar-grow 620ms cubic-bezier(0.22, 1, 0.36, 1) both',
         marquee: 'marquee 40s linear infinite',
         'marquee-slow': 'marquee 60s linear infinite',
       },
     },
   },
-  plugins: [],
+  plugins: [
+    function tapTargetVariant({ addVariant }) {
+      // Touch devices get comfortable 44px tap targets without bloating the
+      // dense desktop layout: `pointer-coarse:min-h-11` etc.
+      addVariant('pointer-coarse', '@media (pointer: coarse)');
+    },
+  ],
 };

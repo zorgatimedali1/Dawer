@@ -66,7 +66,7 @@ export default function PrivacyPage() {
     <main className="relative min-h-screen bg-surface text-ink">
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[26rem] overflow-hidden">
         <div className="dw-grid-fade absolute inset-0" />
-        <div className="absolute -top-48 left-1/2 h-[28rem] w-[42rem] -translate-x-1/2 rounded-full bg-brand-400/15 blur-3xl" />
+        <div className="absolute -top-48 left-1/2 h-[28rem] w-[42rem] -translate-x-1/2 rounded-full dw-glow-400" />
       </div>
 
       <div className="relative mx-auto max-w-3xl px-5 py-12 sm:px-6 sm:py-16">

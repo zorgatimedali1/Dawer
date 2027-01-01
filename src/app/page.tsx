@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -30,9 +30,21 @@ export default function Home() {
   const t = useT();
   const locale = useLocale();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
+  const mobileNavWasOpen = useRef(false);
   // Live operator-maintained plans; null until the feed answers, in which case
   // the bundled catalog stays (never a blank pricing section).
   const [livePlans, setLivePlans] = useState<LivePlan[] | null>(null);
+
+  // Give the sticky header a subtle elevation once the page scrolls under it.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +83,17 @@ export default function Home() {
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileNavOpen]);
 
+  // Move focus into the mobile panel on open and back to the toggle on close.
+  useEffect(() => {
+    if (mobileNavOpen) {
+      mobileNavWasOpen.current = true;
+      mobileNavRef.current?.querySelector<HTMLElement>('a, button')?.focus();
+    } else if (mobileNavWasOpen.current) {
+      mobileNavWasOpen.current = false;
+      menuButtonRef.current?.focus();
+    }
+  }, [mobileNavOpen]);
+
   const features = [
     { title: t.landing.featureOrchestrationTitle, description: t.landing.featureOrchestrationBody, icon: Workflow },
     { title: t.landing.featureIntelligenceTitle, description: t.landing.featureIntelligenceBody, icon: BarChart3 },
@@ -95,12 +118,19 @@ export default function Home() {
     <main className="relative min-h-screen bg-surface text-ink">
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[42rem] overflow-hidden">
         <div className="dw-grid-fade absolute inset-0" />
-        <div className="absolute -top-56 left-1/2 h-[34rem] w-[54rem] -translate-x-1/2 rounded-full bg-brand-400/20 blur-3xl" />
-        <div className="absolute -top-24 right-[6%] h-[22rem] w-[22rem] rounded-full bg-brand-500/15 blur-3xl" />
+        <div className="dw-glow-400 absolute -top-56 left-1/2 h-[34rem] w-[54rem] -translate-x-1/2" />
+        <div className="dw-glow-500 absolute -top-24 right-[6%] h-[22rem] w-[22rem]" />
       </div>
 
-      <header className="sticky top-0 z-30 border-b border-line bg-surface/95">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-5 sm:px-8">
+      <header
+        className={cn(
+          'sticky top-0 z-30 border-b transition-[background-color,border-color,box-shadow] duration-240 ease-swift motion-reduce:transition-none',
+          scrolled
+            ? 'border-line bg-surface/85 shadow-soft backdrop-blur-md'
+            : 'border-line bg-surface/95',
+        )}
+      >
+        <div className="relative z-10 mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-5 sm:px-8">
           <DawerLogo className="h-8 w-auto" />
 
           <nav className="hidden items-center gap-7 md:flex">
@@ -130,6 +160,7 @@ export default function Home() {
               <Link to="/auth/register">{t.landing.navCta}</Link>
             </Button>
             <Button
+              ref={menuButtonRef}
               variant="ghost"
               size="icon-sm"
               className="md:hidden"
@@ -144,44 +175,53 @@ export default function Home() {
         </div>
 
         {mobileNavOpen ? (
+          <div
+            aria-hidden
+            onClick={() => setMobileNavOpen(false)}
+            className="fixed inset-0 z-0 bg-[#0D120B]/35 md:hidden"
+          />
+        ) : null}
+
+        {mobileNavOpen ? (
           <nav
+            ref={mobileNavRef}
             id="landing-mobile-nav"
             aria-label={t.layout.mainNav}
-            className="border-t border-line px-5 pb-4 pt-2 md:hidden"
+            className="relative z-10 animate-slide-down border-t border-line bg-surface/95 px-5 pb-4 pt-2 backdrop-blur-md motion-reduce:animate-none md:hidden"
           >
             <div className="flex flex-col gap-0.5">
               <a
                 href="#features"
                 onClick={() => setMobileNavOpen(false)}
-                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink"
+                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink pointer-coarse:min-h-11"
               >
                 {t.landing.navFeatures}
               </a>
               <a
                 href="#workflow"
                 onClick={() => setMobileNavOpen(false)}
-                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink"
+                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink pointer-coarse:min-h-11"
               >
                 {t.landing.navWorkflow}
               </a>
               <a
                 href="#pricing"
                 onClick={() => setMobileNavOpen(false)}
-                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink"
+                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink pointer-coarse:min-h-11"
               >
                 {t.landing.navPricing}
               </a>
               <a
                 href="#contact"
                 onClick={() => setMobileNavOpen(false)}
-                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink"
+                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink pointer-coarse:min-h-11"
               >
                 {t.landing.navContact}
               </a>
               <Link
                 to="/privacy"
                 onClick={() => setMobileNavOpen(false)}
-                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink"
+                className="block rounded-md px-3 py-2.5 text-[15px] font-medium text-ink-muted transition-colors duration-180 ease-swift hover:bg-ink/[0.04] hover:text-ink pointer-coarse:min-h-11"
               >
                 {t.landing.navPrivacy}
               </Link>
@@ -241,7 +281,7 @@ export default function Home() {
           </div>
 
           <div className="relative animate-fade-in motion-reduce:animate-none">
-            <div aria-hidden className="pointer-events-none absolute -inset-5 rounded-[2.25rem] bg-brand-400/20 blur-3xl" />
+            <div aria-hidden className="dw-glow-400 pointer-events-none absolute -inset-5 rounded-[2.25rem]" />
             <WheelDemo />
           </div>
         </div>
@@ -314,7 +354,7 @@ export default function Home() {
           <div className="relative mx-auto mt-10 w-full max-w-5xl">
             <div
               aria-hidden
-              className="pointer-events-none absolute -inset-4 rounded-[2rem] bg-brand-400/15 blur-3xl"
+              className="dw-glow-400 pointer-events-none absolute -inset-4 rounded-[2rem]"
             />
             <div className="relative overflow-hidden rounded-2xl border border-line bg-elevated shadow-card">
               <div className="relative aspect-video w-full">
@@ -358,7 +398,7 @@ export default function Home() {
                   {featured ? (
                     <span
                       aria-hidden
-                      className="pointer-events-none absolute -inset-2.5 rounded-2xl bg-brand-400/20 blur-2xl"
+                      className="dw-glow-400 pointer-events-none absolute -inset-2.5 rounded-2xl"
                     />
                   ) : null}
 

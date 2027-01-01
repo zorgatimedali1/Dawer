@@ -35,6 +35,8 @@ interface PrizeWheelProps {
   showPercent?: boolean;
   /** Transition length for the rotor; pass 0 for frame-driven continuous rotation. */
   transitionMs?: number;
+  /** Extra classes on the rotor (e.g. a compositor-driven idle spin). */
+  rotorClassName?: string;
 }
 
 /** Splits a label into plain text and emoji runs so the emoji can render larger. */
@@ -79,6 +81,7 @@ export function PrizeWheel({
   shadowClassName,
   showPercent = true,
   transitionMs,
+  rotorClassName,
 }: PrizeWheelProps) {
   const activeTheme = theme ?? DEFAULT_WHEEL_THEME;
   const durationMs = transitionMs ?? wheelMotionDurationMs(activeTheme);
@@ -94,6 +97,7 @@ export function PrizeWheel({
         className={cn(
           'cf-wheel-rotor relative h-full w-full overflow-hidden rounded-full border-[10px] ring-1 ring-line',
           shadowClassName ?? 'shadow-[0_18px_44px_rgba(77,120,45,0.30)]',
+          rotorClassName,
         )}
         style={{
           background: wheelGradient(segments),

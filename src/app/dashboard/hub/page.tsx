@@ -109,8 +109,9 @@ function HubContent() {
                 key={href}
                 to={target}
                 className={cn(
-                  'group relative flex min-h-[240px] flex-col overflow-hidden rounded-2xl border border-line bg-surface p-6 shadow-card transition-all duration-200',
-                  'hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
+                  'group relative flex min-h-[240px] flex-col overflow-hidden rounded-2xl border border-line bg-surface p-6 shadow-card transition-[border-color,box-shadow,transform] duration-240 ease-swift',
+                  'hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop motion-reduce:hover:translate-y-0',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
                 )}
               >
                 <div
