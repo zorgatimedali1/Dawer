@@ -36,12 +36,35 @@ export interface LoyaltyCopy {
   phoneUnavailable: string;
   tooManyAttempts: string;
   captchaFailed: string;
+  geofenceRequired: string;
+  geofenceOutside: string;
+  locationHint: string;
+  geolocationUnavailable: string;
   validationError: string;
   genericError: string;
   sessionExpired: string;
   cardInactive: string;
   rewardExpired: string;
   noRewardReady: string;
+  otpTitle: string;
+  otpSentTo: (phoneMasked: string) => string;
+  otpPurposeClaim: string;
+  otpPurposeConsent: string;
+  otpCodeLabel: string;
+  otpCodePlaceholder: string;
+  otpCodeInvalid: string;
+  otpVerify: string;
+  otpVerifying: string;
+  otpResend: string;
+  otpResending: string;
+  otpResendSent: string;
+  otpBack: string;
+  otpExpired: string;
+  otpInvalid: string;
+  otpDeviceMismatch: string;
+  verificationUnavailable: string;
+  smsFailed: string;
+  welcomePendingNotice: string;
 
   greeting: (name: string) => string;
   stampProgress: (balance: number, target: number) => string;
@@ -127,12 +150,42 @@ const fr: LoyaltyCopy = {
     "Ce numéro de téléphone n'est pas disponible pour l'inscription au programme de fidélité.",
   tooManyAttempts: 'Trop de tentatives. Patientez un instant puis réessayez.',
   captchaFailed: 'La vérification anti-robot a échoué. Veuillez réessayer.',
+  geofenceRequired:
+    'La localisation est requise pour ajouter un tampon depuis ce commerce.',
+  geofenceOutside:
+    'Vous devez être sur place chez le commerçant pour ajouter un tampon.',
+  locationHint: 'Votre position est vérifiée pour ajouter un tampon sur place.',
+  geolocationUnavailable:
+    "Activez la localisation de votre appareil pour ajouter un tampon depuis le commerce.",
   validationError: 'Veuillez vérifier les informations saisies.',
   genericError: 'Une erreur inattendue est survenue. Veuillez réessayer.',
   sessionExpired: 'Votre carte a expiré. Saisissez à nouveau vos informations.',
   cardInactive: "Cette carte de fidélité n'est plus active.",
   rewardExpired: 'Cette récompense a expiré.',
   noRewardReady: "Aucune récompense n'est prête pour le moment.",
+  otpTitle: 'Vérifiez votre numéro',
+  otpSentTo: (phoneMasked) => `Nous avons envoyé un code à 6 chiffres au ${phoneMasked}.`,
+  otpPurposeClaim:
+    'Ce numéro est déjà associé à une carte. Vérifiez-le pour retrouver votre carte.',
+  otpPurposeConsent:
+    'Vérifiez ce numéro pour mettre à jour vos préférences et retrouver votre carte.',
+  otpCodeLabel: 'Code de vérification',
+  otpCodePlaceholder: '123456',
+  otpCodeInvalid: 'Entrez le code à 6 chiffres reçu par SMS.',
+  otpVerify: 'Vérifier',
+  otpVerifying: 'Vérification…',
+  otpResend: 'Renvoyer le code',
+  otpResending: 'Envoi…',
+  otpResendSent: 'Un nouveau code a été envoyé.',
+  otpBack: 'Modifier mes informations',
+  otpExpired: 'Ce code a expiré. Demandez un nouveau code.',
+  otpInvalid: 'Code de vérification invalide.',
+  otpDeviceMismatch: 'Ce code a été demandé depuis un autre appareil. Demandez un nouveau code.',
+  verificationUnavailable:
+    'La vérification par SMS est momentanément indisponible. Réessayez plus tard.',
+  smsFailed: "Impossible d'envoyer le SMS de vérification. Réessayez.",
+  welcomePendingNotice:
+    'Votre tampon de bienvenue sera ajouté lors de votre prochaine visite ou après vérification de votre numéro.',
 
   greeting: (name) => `Bonjour ${name}`,
   stampProgress: (balance, target) => `${balance} / ${target} tampons`,
@@ -227,12 +280,41 @@ const en: LoyaltyCopy = {
   phoneUnavailable: 'This phone number is not available for loyalty enrollment.',
   tooManyAttempts: 'Too many attempts. Please wait a moment and try again.',
   captchaFailed: 'Anti-robot verification failed. Please try again.',
+  geofenceRequired:
+    'Location access is required to add a stamp from this business.',
+  geofenceOutside: 'You need to be at the venue to add a stamp.',
+  locationHint: 'Your location is checked when adding a stamp on site.',
+  geolocationUnavailable:
+    'Enable location access on your device to add a stamp from the business.',
   validationError: 'Please check the information you entered.',
   genericError: 'An unexpected error occurred. Please try again.',
   sessionExpired: 'Your card has expired. Please enter your details again.',
   cardInactive: 'This loyalty card is no longer active.',
   rewardExpired: 'This reward has expired.',
   noRewardReady: 'No reward is ready to redeem right now.',
+  otpTitle: 'Verify your number',
+  otpSentTo: (phoneMasked) => `We sent a 6-digit code to ${phoneMasked}.`,
+  otpPurposeClaim:
+    'This number is already linked to a card. Verify it to find your card again.',
+  otpPurposeConsent:
+    'Verify this number to update your preferences and find your card again.',
+  otpCodeLabel: 'Verification code',
+  otpCodePlaceholder: '123456',
+  otpCodeInvalid: 'Enter the 6-digit code received by SMS.',
+  otpVerify: 'Verify',
+  otpVerifying: 'Verifying…',
+  otpResend: 'Resend code',
+  otpResending: 'Sending…',
+  otpResendSent: 'A new code has been sent.',
+  otpBack: 'Edit my details',
+  otpExpired: 'This code has expired. Request a new code.',
+  otpInvalid: 'Invalid verification code.',
+  otpDeviceMismatch: 'This code was requested from another device. Request a new code.',
+  verificationUnavailable:
+    'SMS verification is temporarily unavailable. Please try again later.',
+  smsFailed: 'Unable to send the verification SMS. Please try again.',
+  welcomePendingNotice:
+    'Your welcome stamp will be added on your next visit or once your number is verified.',
 
   greeting: (name) => `Hello ${name}`,
   stampProgress: (balance, target) => `${balance} / ${target} stamps`,
@@ -325,12 +407,38 @@ const ar: LoyaltyCopy = {
   phoneUnavailable: 'رقم الهاتف هذا غير متاح للتسجيل في برنامج الولاء.',
   tooManyAttempts: 'محاولات كثيرة جدًا. يرجى الانتظار قليلًا ثم إعادة المحاولة.',
   captchaFailed: 'فشل التحقق الأمني. يرجى إعادة المحاولة.',
+  geofenceRequired: 'يلزم السماح بالوصول إلى الموقع لإضافة ختم من هذا المتجر.',
+  geofenceOutside: 'يجب أن تكون في موقع المتجر لإضافة ختم.',
+  locationHint: 'يتم التحقق من موقعك عند إضافة ختم في المكان.',
+  geolocationUnavailable:
+    'فعّل خدمة الموقع على جهازك لإضافة ختم من المتجر.',
   validationError: 'يرجى التحقق من المعلومات المدخلة.',
   genericError: 'حدث خطأ غير متوقع. يرجى إعادة المحاولة.',
   sessionExpired: 'انتهت صلاحية بطاقتك. يرجى إدخال معلوماتك من جديد.',
   cardInactive: 'بطاقة الولاء هذه لم تعد نشطة.',
   rewardExpired: 'انتهت صلاحية هذه المكافأة.',
   noRewardReady: 'لا توجد مكافأة جاهزة للاستلام حاليًا.',
+  otpTitle: 'تحقّق من رقمك',
+  otpSentTo: (phoneMasked) => `أرسلنا رمزًا مكوّنًا من 6 أرقام إلى ${phoneMasked}.`,
+  otpPurposeClaim: 'هذا الرقم مرتبط ببطاقة بالفعل. تحقّق منه لاستعادة بطاقتك.',
+  otpPurposeConsent: 'تحقّق من هذا الرقم لتحديث تفضيلاتك واستعادة بطاقتك.',
+  otpCodeLabel: 'رمز التحقق',
+  otpCodePlaceholder: '123456',
+  otpCodeInvalid: 'أدخل الرمز المكوّن من 6 أرقام المرسل عبر الرسائل القصيرة.',
+  otpVerify: 'تحقّق',
+  otpVerifying: 'جارٍ التحقق…',
+  otpResend: 'إعادة إرسال الرمز',
+  otpResending: 'جارٍ الإرسال…',
+  otpResendSent: 'تم إرسال رمز جديد.',
+  otpBack: 'تعديل معلوماتي',
+  otpExpired: 'انتهت صلاحية هذا الرمز. اطلب رمزًا جديدًا.',
+  otpInvalid: 'رمز التحقق غير صالح.',
+  otpDeviceMismatch: 'تم طلب هذا الرمز من جهاز آخر. اطلب رمزًا جديدًا.',
+  verificationUnavailable:
+    'التحقق عبر الرسائل القصيرة غير متاح مؤقتًا. يرجى إعادة المحاولة لاحقًا.',
+  smsFailed: 'تعذّر إرسال رسالة التحقق. يرجى إعادة المحاولة.',
+  welcomePendingNotice:
+    'سيُضاف ختم الترحيب عند زيارتك القادمة أو بعد التحقق من رقمك.',
 
   greeting: (name) => `مرحبًا ${name}`,
   stampProgress: (balance, target) => `${balance} / ${target} أختام`,

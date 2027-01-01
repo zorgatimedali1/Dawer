@@ -367,6 +367,8 @@ const fr = {
     validateSuccess: 'Récompense « {reward} » validée pour {name}.',
     validateSuccessBalance: 'Nouveau solde : {balance} / {target} tampons',
     validateErrorTitle: 'Validation impossible',
+    selfRedemptionError:
+      'Cette récompense a été débloquée par votre propre ajustement : un autre propriétaire ou manager doit la valider.',
     validateResultTitle: 'Dernière validation',
     pendingTitle: 'Codes en attente',
     pendingDescription: 'Codes actifs à valider au comptoir avant leur expiration.',
@@ -862,6 +864,8 @@ const en: LoyaltyCopy = {
     validateSuccess: 'Reward “{reward}” validated for {name}.',
     validateSuccessBalance: 'New balance: {balance} / {target} stamps',
     validateErrorTitle: 'Validation failed',
+    selfRedemptionError:
+      'This reward was unlocked by your own adjustment and must be validated by another owner or manager.',
     validateResultTitle: 'Last validation',
     pendingTitle: 'Pending codes',
     pendingDescription: 'Active codes to validate at the counter before they expire.',

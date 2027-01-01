@@ -1,11 +1,13 @@
+import { loadOrCreateDeviceId } from './storage';
 import type {
   CardResponse,
   CreditInput,
   CreditResponse,
   JoinInput,
-  JoinResponse,
+  JoinResult,
   PublicLoyaltyConfig,
   RedemptionResponse,
+  VerifyJoinInput,
 } from './types';
 
 const API_BASE = '/api/public/loyalty';
@@ -41,8 +43,11 @@ async function parseJson(response: Response): Promise<unknown> {
 
 async function publicRequest<T>(code: string, suffix: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE}/${encodeURIComponent(code)}${suffix}`;
-  const headers: Record<string, string> = {};
-  if (init?.body !== undefined) headers['content-type'] = 'application/json';
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined) headers.set('content-type', 'application/json');
+  if (typeof window !== 'undefined' && !headers.has('x-loyalty-device')) {
+    headers.set('x-loyalty-device', loadOrCreateDeviceId());
+  }
 
   // Network failures bubble as a non-API error so callers can show the
   // localized "check your connection" state with a retry button.
@@ -77,7 +82,7 @@ export function fetchLoyaltyConfig(code: string): Promise<PublicLoyaltyConfig> {
   return publicRequest<PublicLoyaltyConfig>(code, '', { method: 'GET' });
 }
 
-export function joinLoyalty(code: string, input: JoinInput): Promise<JoinResponse> {
+export function joinLoyalty(code: string, input: JoinInput): Promise<JoinResult> {
   const body: Record<string, unknown> = {
     firstName: input.firstName,
     phone: input.phone,
@@ -87,10 +92,26 @@ export function joinLoyalty(code: string, input: JoinInput): Promise<JoinRespons
   if (input.locale !== undefined) body.locale = input.locale;
   if (input.turnstileToken) body.turnstileToken = input.turnstileToken;
 
-  return publicRequest<JoinResponse>(code, '/join', {
+  return publicRequest<JoinResult>(code, '/join', {
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+export function verifyJoinOtp(code: string, input: VerifyJoinInput): Promise<JoinResult> {
+  return publicRequest<JoinResult>(code, '/join/verify', {
+    method: 'POST',
+    body: JSON.stringify({
+      challengeId: input.challengeId,
+      code: input.code,
+    }),
+  });
+}
+
+export function isOtpRequiredResponse(
+  response: JoinResult,
+): response is Extract<JoinResult, { otpRequired: true }> {
+  return 'otpRequired' in response && response.otpRequired === true;
 }
 
 export function fetchLoyaltyCard(code: string, token: string): Promise<CardResponse> {
@@ -107,6 +128,8 @@ export function creditLoyalty(code: string, input: CreditInput): Promise<CreditR
     requestId: input.requestId,
   };
   if (input.turnstileToken) body.turnstileToken = input.turnstileToken;
+  if (input.latitude !== undefined) body.latitude = input.latitude;
+  if (input.longitude !== undefined) body.longitude = input.longitude;
 
   return publicRequest<CreditResponse>(code, '/credit', {
     method: 'POST',

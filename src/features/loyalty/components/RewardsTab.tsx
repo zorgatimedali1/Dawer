@@ -127,7 +127,10 @@ export function RewardsTab({
       reload();
       void onChanged?.();
     } catch (cause) {
-      const message = errorText(cause, copy.rewards.validateErrorTitle);
+      const rawMessage = errorText(cause, copy.rewards.validateErrorTitle);
+      const message = /your own adjustment|self[- ]?redemption/i.test(rawMessage)
+        ? copy.rewards.selfRedemptionError
+        : rawMessage;
       setValidationError(message);
       toast({
         title: copy.rewards.validateErrorTitle,

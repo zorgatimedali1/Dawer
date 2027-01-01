@@ -45,6 +45,7 @@ export interface CardDetailModalProps {
   cardId: string | null;
   onClose: () => void;
   onCardUpdated: (card: LoyaltyCard) => void;
+  canAdjustCards: boolean;
   copy: LoyaltyCopy;
   locale: UiLocale;
   toast: (item: Omit<ToastItem, 'id'>) => void;
@@ -67,6 +68,7 @@ interface CardDetailBodyProps {
   detail: CardDetail;
   onDetailChange: (detail: CardDetail) => void;
   onCardUpdated: (card: LoyaltyCard) => void;
+  canAdjustCards: boolean;
   copy: LoyaltyCopy;
   locale: UiLocale;
   toast: (item: Omit<ToastItem, 'id'>) => void;
@@ -76,6 +78,7 @@ function CardDetailBody({
   detail,
   onDetailChange,
   onCardUpdated,
+  canAdjustCards,
   copy,
   locale,
   toast,
@@ -247,7 +250,7 @@ function CardDetailBody({
               {copy.cardDetail.memberSince}: {formatDateTime(card.createdAt, locale)}
             </p>
           </div>
-          {card.status === 'reward_ready' ? (
+          {canAdjustCards && card.status === 'reward_ready' ? (
             <Button
               type="button"
               variant="danger"
@@ -327,6 +330,7 @@ function CardDetailBody({
         </dl>
       </section>
 
+      {canAdjustCards ? (
       <section className="rounded-lg border border-line p-4">
         <h3 className="text-[14px] font-semibold text-ink">{copy.cardDetail.adjustTitle}</h3>
         <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
@@ -453,6 +457,7 @@ function CardDetailBody({
           </div>
         </form>
       </section>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="min-w-0">
@@ -562,6 +567,7 @@ export function CardDetailModal({
   cardId,
   onClose,
   onCardUpdated,
+  canAdjustCards,
   copy,
   locale,
   toast,
@@ -657,6 +663,7 @@ export function CardDetailModal({
             detail={visibleDetail}
             onDetailChange={setDetail}
             onCardUpdated={onCardUpdated}
+            canAdjustCards={canAdjustCards}
             copy={copy}
             locale={locale}
             toast={toast}

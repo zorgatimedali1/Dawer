@@ -4,6 +4,8 @@ import { writeAuditLog } from '../../../lib/tenant';
 import { sha256Hex } from '../../../lib/crypto';
 import { verifyTurnstile } from '../../../lib/turnstile';
 import { jsonResponse } from '../../../lib/http';
+import { distanceMetersBetween } from '../../../lib/geo';
+import { getSmsGatewayConfig, sendSmsMessage } from '../../../lib/sms';
 import { ApiError, fail, ok, parseWithSchema, readJsonBody } from '../http/response';
 import { resolveBusinessTimezone } from '../http/context';
 import {
@@ -22,7 +24,6 @@ import type {
   CreditPeriod,
   Locale,
   ProgramRow,
-  QrCodeRow,
   RedemptionRow,
 } from '../data/types';
 import type { CustomerRow } from '../../retention/data/types';
@@ -40,10 +41,17 @@ import {
 import {
   generateRedemptionCode,
   hashRedemptionCode,
-  mintCardToken,
-  splitCardToken,
-  verifyCardToken,
 } from '../domain/token';
+import {
+  authenticateCardSession,
+  clientIpHash,
+  createCardSession,
+  createOtpChallenge,
+  deviceHashForRequest,
+  OTP_TTL_MINUTES,
+  verifyOtpChallenge,
+  type OtpPurpose,
+} from '../domain/session';
 import {
   enqueueRewardNotifications,
   maybeEnqueueLoyaltyNotification,
@@ -55,10 +63,19 @@ const TURNSTILE_ACTION_JOIN = 'loyalty_join';
 const TURNSTILE_ACTION_CREDIT = 'loyalty_credit';
 const JOIN_THROTTLE_LIMIT = 30;
 const JOIN_THROTTLE_WINDOW_SECONDS = 600;
+const JOIN_IP_THROTTLE_LIMIT = 60;
+const OTP_SEND_PHONE_LIMIT = 5;
+const OTP_SEND_IP_LIMIT = 20;
+const OTP_VERIFY_IP_LIMIT = 30;
+const OTP_THROTTLE_WINDOW_SECONDS = 600;
 const CREDIT_THROTTLE_LIMIT = 30;
 const CREDIT_THROTTLE_WINDOW_SECONDS = 600;
+const CREDIT_DEVICE_THROTTLE_LIMIT = 60;
+const CREDIT_IP_THROTTLE_LIMIT = 120;
 const CODE_THROTTLE_LIMIT = 20;
 const CODE_THROTTLE_WINDOW_SECONDS = 600;
+const CODE_DEVICE_THROTTLE_LIMIT = 40;
+const CODE_IP_THROTTLE_LIMIT = 80;
 
 const LOCALES = ['fr', 'ar-TN', 'en'] as const;
 const localeSchema = z.enum(LOCALES);
@@ -70,6 +87,9 @@ type PublicContext = {
     publicCode: string;
     label: string | null;
     location: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    radiusM: number;
   };
   business: {
     id: string;
@@ -95,6 +115,9 @@ type PublicQrLookupRow = {
   public_code: string;
   label: string | null;
   location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radius_m: number;
   active: number;
   business_name: string;
   business_logo: string | null;
@@ -113,11 +136,18 @@ function sanitizeFirstName(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
+function maskPhone(phone: string): string {
+  const trimmed = phone.trim();
+  if (trimmed.length <= 4) return trimmed;
+  return `${'•'.repeat(Math.max(0, trimmed.length - 4))}${trimmed.slice(-4)}`;
+}
+
 async function loadPublicContext(env: Env, rawCode: string): Promise<PublicContext | null> {
   const publicCode = decodeURIComponent(rawCode).trim().toUpperCase();
   if (!/^[A-Z0-9]{4,32}$/.test(publicCode)) return null;
   const row = await env.DB.prepare(
-    `SELECT q.id, q.business_id, q.public_code, q.label, q.location, q.active,
+    `SELECT q.id, q.business_id, q.public_code, q.label, q.location,
+            q.latitude, q.longitude, q.radius_m, q.active,
             b.name AS business_name, b.logo AS business_logo, b.timezone AS business_timezone,
             s.timezone AS settings_timezone, s.default_locale AS default_locale,
             s.post_visit_quiet_days AS post_visit_quiet_days,
@@ -140,6 +170,10 @@ async function loadPublicContext(env: Env, rawCode: string): Promise<PublicConte
       publicCode: row.public_code,
       label: row.label,
       location: row.location,
+      latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
+      longitude:
+        row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
+      radiusM: Number(row.radius_m ?? 150),
     },
     business: {
       id: row.business_id,
@@ -198,6 +232,9 @@ function publicQrPayload(context: PublicContext) {
     publicCode: context.qr.publicCode,
     label: context.qr.label,
     location: context.qr.location,
+    latitude: context.qr.latitude,
+    longitude: context.qr.longitude,
+    radiusM: context.qr.radiusM,
   };
 }
 
@@ -227,20 +264,19 @@ async function allowThrottle(
   windowSeconds: number,
 ): Promise<boolean> {
   // Production uses the Workers Rate Limiting binding: no KV quota is spent
-  // on public join/credit/reward-code traffic.
+  // on public join/credit/reward-code traffic. Any limiter error fails closed.
   const limiter = (env as Env & { LOYALTY_RATE_LIMITER?: RateLimit }).LOYALTY_RATE_LIMITER;
   if (limiter) {
     try {
       const { success } = await limiter.limit({ key });
-      return success;
+      return success === true;
     } catch {
-      // Best-effort: the edge public rate limiter remains the floor.
-      return true;
+      return false;
     }
   }
   // KV fallback for local/test environments without the binding.
+  if (!env.TOKENS) return false;
   try {
-    if (!env.TOKENS) return true;
     const raw = await env.TOKENS.get(key);
     const current = raw ? Number.parseInt(raw, 10) : 0;
     const count = Number.isFinite(current) && current >= 0 ? current : 0;
@@ -248,7 +284,20 @@ async function allowThrottle(
     await env.TOKENS.put(key, String(count + 1), { expirationTtl: windowSeconds });
     return true;
   } catch {
-    return true;
+    return false;
+  }
+}
+
+type ThrottleBucket = { key: string; limit: number; windowSeconds: number };
+
+async function enforceThrottles(
+  env: Env,
+  buckets: ThrottleBucket[],
+  message: string,
+): Promise<void> {
+  for (const bucket of buckets) {
+    const allowed = await allowThrottle(env, bucket.key, bucket.limit, bucket.windowSeconds);
+    if (!allowed) throw new ApiError(429, message);
   }
 }
 
@@ -258,11 +307,43 @@ async function enforceTurnstile(
   token: string | undefined,
   action: string,
 ): Promise<void> {
-  if (!env.TURNSTILE_SECRET_KEY) return;
+  if (!env.TURNSTILE_SECRET_KEY) {
+    // Fail closed: a missing secret must never silently disable robot checks.
+    throw new ApiError(403, 'Captcha verification failed. Please try again.', {
+      reason: 'turnstile',
+      code: 'turnstile_unconfigured',
+    });
+  }
   const passed = await verifyTurnstile(request, env, token, action);
   if (!passed) {
     throw new ApiError(403, 'Captcha verification failed. Please try again.', {
       reason: 'turnstile',
+    });
+  }
+}
+
+async function enforceGeofence(
+  context: PublicContext,
+  input: { latitude?: number; longitude?: number },
+): Promise<void> {
+  const venueLat = context.qr.latitude;
+  const venueLng = context.qr.longitude;
+  if (venueLat === null || venueLng === null) return;
+  if (typeof input.latitude !== 'number' || typeof input.longitude !== 'number') {
+    throw new ApiError(403, 'Location verification is required to add a stamp here.', {
+      reason: 'geofence_required',
+    });
+  }
+  const distance = distanceMetersBetween(
+    input.latitude,
+    input.longitude,
+    venueLat,
+    venueLng,
+  );
+  if (!Number.isFinite(distance) || distance > context.qr.radiusM) {
+    throw new ApiError(403, 'You need to be at the venue to add a stamp.', {
+      reason: 'geofence_outside',
+      radiusM: context.qr.radiusM,
     });
   }
 }
@@ -291,25 +372,35 @@ type AuthenticatedCard = {
   card: CardRow;
   customer: CustomerRow;
   token: string;
+  deviceHash: string;
+  sessionId: string;
 };
 
 async function authenticateCard(
   env: Env,
   context: PublicContext,
+  request: Request,
   rawToken: unknown,
 ): Promise<AuthenticatedCard> {
   const token = typeof rawToken === 'string' ? rawToken.trim() : '';
-  const parsed = token ? splitCardToken(token) : null;
-  if (!parsed) {
-    throw new ApiError(401, 'Invalid or expired card link.');
+  if (!token) throw new ApiError(401, 'Invalid or expired card link.');
+  const deviceHash = await deviceHashForRequest(env, request);
+  const auth = await authenticateCardSession(
+    env,
+    context.qr.businessId,
+    token,
+    deviceHash,
+  );
+  if (!auth.ok) {
+    throw new ApiError(401, 'Invalid or expired card link.', {
+      reason: auth.reason === 'device_mismatch' ? 'new_device' : 'session_expired',
+    });
   }
-  const valid = await verifyCardToken(env, context.qr.businessId, parsed.cardId, token);
-  if (!valid) throw new ApiError(401, 'Invalid or expired card link.');
-  const card = await loadCardById(env, context.qr.businessId, parsed.cardId);
+  const card = await loadCardById(env, context.qr.businessId, auth.session.card_id);
   if (!card) throw new ApiError(401, 'Invalid or expired card link.');
   const customer = await loadPublicCustomer(env, context.qr.businessId, card.customer_id);
   if (!customer) throw new ApiError(401, 'Invalid or expired card link.');
-  return { card, customer, token };
+  return { card, customer, token, deviceHash, sessionId: auth.session.id };
 }
 
 const joinSchema = z.object({
@@ -324,6 +415,13 @@ const joinSchema = z.object({
   whatsappConsent: z.boolean().optional(),
   locale: localeSchema.optional(),
   turnstileToken: z.string().max(2048).optional(),
+  deviceId: z.string().trim().max(160).optional(),
+});
+
+const joinVerifySchema = z.object({
+  challengeId: z.string().trim().min(8).max(120),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
+  deviceId: z.string().trim().max(160).optional(),
 });
 
 const tokenSchema = z.object({
@@ -338,11 +436,29 @@ const creditSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{8,120}$/, 'requestId must be 8-120 URL-safe characters.')
     .optional(),
   turnstileToken: z.string().max(2048).optional(),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
 });
 
-async function handleConfigGet(request: Request, env: Env, code: string): Promise<Response> {
-  if (request.method !== 'GET') throw new ApiError(405, 'Method not allowed.');
-  const context = await requirePublicContext(env, code);
+async function recordPublicScan(
+  env: Env,
+  request: Request,
+  context: PublicContext,
+): Promise<void> {
+  if (!env.TOKENS) return;
+  try {
+    const day = formatLocalDate(new Date(), context.timezone);
+    const ipHash = (await clientIpHash(env, request)).slice(0, 24);
+    const deviceHash = (await deviceHashForRequest(env, request)).slice(0, 24);
+    const key = `loyalty:scan:${context.qr.id}:${ipHash}:${deviceHash}:${day}`;
+    const existing = await env.TOKENS.get(key);
+    if (existing) return;
+    await env.TOKENS.put(key, '1', { expirationTtl: 172800 });
+  } catch (error) {
+    // Guard unavailable: skip counting rather than inflating scan_count.
+    console.error('loyalty.public.scan_guard_failed', error);
+    return;
+  }
   try {
     await env.DB.prepare(
       `UPDATE loyalty_qr_codes SET scan_count = scan_count + 1, updated_at = ?
@@ -353,7 +469,406 @@ async function handleConfigGet(request: Request, env: Env, code: string): Promis
   } catch (error) {
     console.error('loyalty.public.scan_failed', error);
   }
+}
+
+async function handleConfigGet(request: Request, env: Env, code: string): Promise<Response> {
+  if (request.method !== 'GET') throw new ApiError(405, 'Method not allowed.');
+  const context = await requirePublicContext(env, code);
+  await recordPublicScan(env, request, context);
   return ok(publicConfigPayload(env, context));
+}
+
+type PendingJoinPayload = {
+  firstName: string;
+  locale: Locale;
+  whatsappConsent: boolean | null;
+  qrId: string | null;
+  qrPublicCode: string | null;
+  termsAcceptedAt: string;
+};
+
+function parsePendingPayload(raw: string): PendingJoinPayload | null {
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (!value || typeof value !== 'object') return null;
+    const firstName =
+      typeof value.firstName === 'string' ? sanitizeFirstName(value.firstName) : '';
+    if (!firstName) return null;
+    return {
+      firstName,
+      locale: asLocale(value.locale),
+      whatsappConsent:
+        typeof value.whatsappConsent === 'boolean' ? value.whatsappConsent : null,
+      qrId: typeof value.qrId === 'string' ? value.qrId : null,
+      qrPublicCode: typeof value.qrPublicCode === 'string' ? value.qrPublicCode : null,
+      termsAcceptedAt:
+        typeof value.termsAcceptedAt === 'string'
+          ? value.termsAcceptedAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function applyWhatsAppConsent(
+  env: Env,
+  businessId: string,
+  customerId: string,
+  consent: boolean | null | undefined,
+  nowIso: string,
+): Promise<void> {
+  if (consent === true) {
+    await env.DB.prepare(
+      `INSERT INTO retention_customer_consents (
+         id, business_id, customer_id, channel, status, source, evidence_hash,
+         occurred_at, updated_at
+       ) VALUES (?, ?, ?, 'whatsapp', 'granted', 'loyalty_qr', NULL, ?, ?)
+       ON CONFLICT(business_id, customer_id, channel) DO UPDATE SET
+         status = 'granted',
+         source = excluded.source,
+         occurred_at = excluded.occurred_at,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(crypto.randomUUID(), businessId, customerId, nowIso, nowIso)
+      .run();
+    return;
+  }
+  if (consent === false) {
+    await env.DB.prepare(
+      `UPDATE retention_customer_consents
+       SET status = 'revoked', source = 'loyalty_qr', occurred_at = ?, updated_at = ?
+       WHERE business_id = ? AND customer_id = ? AND channel = 'whatsapp'
+         AND status = 'granted'`,
+    )
+      .bind(nowIso, nowIso, businessId, customerId)
+      .run();
+  }
+}
+
+async function ensureCustomer(
+  env: Env,
+  context: PublicContext,
+  input: { firstName: string; phone: string; locale: Locale; nowIso: string },
+): Promise<{ customer: CustomerRow; createdCustomer: boolean }> {
+  const customerId = crypto.randomUUID();
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO retention_customers (
+       id, business_id, full_name, phone_e164, email, preferred_locale,
+       marketing_customer_id, next_contact_after, do_not_contact_at,
+       do_not_contact_reason, status, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, 'active', ?, ?)`,
+  )
+    .bind(
+      customerId,
+      context.qr.businessId,
+      input.firstName,
+      input.phone,
+      input.locale,
+      input.nowIso,
+      input.nowIso,
+    )
+    .run();
+  const createdCustomer = Number(inserted.meta?.changes ?? 0) > 0;
+  const customer = await env.DB.prepare(
+    `SELECT * FROM retention_customers WHERE business_id = ? AND phone_e164 = ? LIMIT 1`,
+  )
+    .bind(context.qr.businessId, input.phone)
+    .first<CustomerRow>();
+  if (!customer) throw new ApiError(500, 'Unable to create the loyalty profile.');
+  return { customer, createdCustomer };
+}
+
+async function createJoinCardIfMissing(
+  env: Env,
+  context: PublicContext,
+  customer: CustomerRow,
+  input: {
+    locale: Locale;
+    whatsappConsent: boolean | null;
+    termsAcceptedAt: string;
+    createdCustomer: boolean;
+    verified: boolean;
+    now: Date;
+    localDate: string;
+  },
+): Promise<{ card: CardRow; createdCard: boolean }> {
+  const existing = await loadCardByCustomer(env, context.qr.businessId, customer.id);
+  if (existing) return { card: existing, createdCard: false };
+
+  const nowIso = input.now.toISOString();
+  const welcomeEnabled = Number(context.program.welcome_stamp) === 1;
+  const applyWelcomeNow = input.verified && welcomeEnabled;
+  const initialBalance = applyWelcomeNow ? 1 : 0;
+  const pendingWelcome = welcomeEnabled && !input.verified ? 1 : 0;
+
+  const cardId = crypto.randomUUID();
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO loyalty_cards (
+       id, business_id, customer_id, balance, lifetime_stamps, status,
+       credit_period_key, credit_period_count, last_credit_at, last_scan_at,
+       reward_unlocked_at, reward_expires_at, joined_via_qr_id, created_at, updated_at,
+       welcome_stamp_pending
+     ) VALUES (?, ?, ?, ?, ?, 'active', '', 0, NULL, ?, NULL, NULL, ?, ?, ?, ?)`,
+  )
+    .bind(
+      cardId,
+      context.qr.businessId,
+      customer.id,
+      initialBalance,
+      initialBalance,
+      nowIso,
+      context.qr.id,
+      nowIso,
+      nowIso,
+      pendingWelcome,
+    )
+    .run();
+  const createdCard = Number(inserted.meta?.changes ?? 0) > 0;
+  const card = await loadCardByCustomer(env, context.qr.businessId, customer.id);
+  if (!card) throw new ApiError(500, 'Unable to create the loyalty card.');
+  if (!createdCard) return { card, createdCard: false };
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO loyalty_events (
+         id, business_id, card_id, type, delta, source, qr_code_id, actor_user_id,
+         note, idempotency_key, local_date, metadata, created_at
+       ) VALUES (?, ?, ?, 'join', ?, 'qr_scan', ?, NULL, NULL, ?, ?, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      context.qr.businessId,
+      card.id,
+      initialBalance,
+      context.qr.id,
+      `loyalty:join:${card.id}`,
+      input.localDate,
+      JSON.stringify({
+        qrPublicCode: context.qr.publicCode,
+        locale: input.locale,
+        whatsappConsent: input.whatsappConsent === true,
+        termsAcceptedAt: input.termsAcceptedAt,
+        createdCustomer: input.createdCustomer,
+        verified: input.verified,
+        welcomeStamp: initialBalance,
+        welcomeStampPending: pendingWelcome === 1,
+      }),
+      nowIso,
+    ),
+    env.DB.prepare(
+      `UPDATE loyalty_qr_codes SET join_count = join_count + 1, updated_at = ?
+       WHERE id = ? AND business_id = ?`,
+    ).bind(nowIso, context.qr.id, context.qr.businessId),
+  ]);
+
+  await maybeEnqueueLoyaltyNotification(env, {
+    businessId: context.qr.businessId,
+    cardId: card.id,
+    customerId: customer.id,
+    kind: 'loyalty_welcome',
+    idempotencyKey: welcomeNotificationKey(card.id),
+    locale: input.locale,
+  });
+  await writeAuditLog(env, {
+    businessId: context.qr.businessId,
+    userId: null,
+    action: 'loyalty.card.joined',
+    entityType: 'loyalty_card',
+    entityId: card.id,
+    metadata: {
+      qrId: context.qr.id,
+      qrPublicCode: context.qr.publicCode,
+      locale: input.locale,
+      whatsappConsent: input.whatsappConsent === true,
+      termsAcceptedAt: input.termsAcceptedAt,
+      welcomeStamp: initialBalance,
+      welcomeStampPending: pendingWelcome === 1,
+      createdCustomer: input.createdCustomer,
+      verified: input.verified,
+    },
+  });
+  return { card, createdCard: true };
+}
+
+async function applyPendingWelcomeForVerifiedCard(
+  env: Env,
+  context: PublicContext,
+  card: CardRow,
+  customer: CustomerRow,
+  now: Date,
+  localDate: string,
+): Promise<CardRow> {
+  if (Number(card.welcome_stamp_pending ?? 0) !== 1) return card;
+  const businessId = context.qr.businessId;
+  const nowIso = now.toISOString();
+  if (card.status !== 'active') {
+    await env.DB.prepare(
+      `UPDATE loyalty_cards SET welcome_stamp_pending = 0, updated_at = ?
+       WHERE id = ? AND business_id = ? AND welcome_stamp_pending = 1`,
+    )
+      .bind(nowIso, card.id, businessId)
+      .run();
+    return (await loadCardById(env, businessId, card.id)) ?? { ...card, welcome_stamp_pending: 0 };
+  }
+  const target = Number(context.program.target_stamps);
+  const balanceBefore = Number(card.balance);
+  const balanceAfter = balanceBefore + 1;
+  if (balanceBefore >= target) {
+    await env.DB.prepare(
+      `UPDATE loyalty_cards SET welcome_stamp_pending = 0, updated_at = ?
+       WHERE id = ? AND business_id = ? AND welcome_stamp_pending = 1`,
+    )
+      .bind(nowIso, card.id, businessId)
+      .run();
+    return (await loadCardById(env, businessId, card.id)) ?? { ...card, welcome_stamp_pending: 0 };
+  }
+  const unlocked = balanceAfter >= target;
+  const rewardExpiresAt = unlocked
+    ? addUtcDaysToIso(now.getTime(), Number(context.program.reward_expiry_days))
+    : null;
+  const updated = await env.DB.prepare(
+    `UPDATE loyalty_cards
+     SET balance = ?, lifetime_stamps = lifetime_stamps + 1, welcome_stamp_pending = 0,
+         status = ?, reward_unlocked_at = ?, reward_expires_at = ?, updated_at = ?
+     WHERE id = ? AND business_id = ? AND welcome_stamp_pending = 1
+       AND status = 'active' AND balance = ?`,
+  )
+    .bind(
+      balanceAfter,
+      unlocked ? 'reward_ready' : 'active',
+      unlocked ? nowIso : null,
+      rewardExpiresAt,
+      nowIso,
+      card.id,
+      businessId,
+      balanceBefore,
+    )
+    .run();
+  if (Number(updated.meta?.changes ?? 0) === 0) {
+    return (await loadCardById(env, businessId, card.id)) ?? card;
+  }
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO loyalty_events (
+       id, business_id, card_id, type, delta, source, qr_code_id, actor_user_id,
+       note, idempotency_key, local_date, metadata, created_at
+     ) VALUES (?, ?, ?, 'earn', 1, 'qr_scan', ?, NULL, 'welcome_stamp', ?, ?, ?, ?)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      businessId,
+      card.id,
+      context.qr.id,
+      `loyalty:welcome:${card.id}`,
+      localDate,
+      JSON.stringify({ verified: true }),
+      nowIso,
+    )
+    .run();
+  if (unlocked) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO loyalty_events (
+         id, business_id, card_id, type, delta, source, qr_code_id, actor_user_id,
+         note, idempotency_key, local_date, metadata, created_at
+       ) VALUES (?, ?, ?, 'reward_issued', 0, 'qr_scan', ?, NULL, NULL, ?, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        businessId,
+        card.id,
+        context.qr.id,
+        `loyalty:reward:${card.id}:${nowIso}:welcome`,
+        localDate,
+        JSON.stringify({
+          rewardTitle: context.program.reward_title,
+          rewardExpiresAt,
+        }),
+        nowIso,
+      )
+      .run();
+    await enqueueRewardNotifications(env, {
+      businessId,
+      cardId: card.id,
+      customerId: customer.id,
+      rewardUnlockedAt: nowIso,
+      rewardExpiresAt: rewardExpiresAt as string,
+      locale: customer.preferred_locale,
+    });
+  }
+  return (await loadCardById(env, businessId, card.id)) ?? card;
+}
+
+async function startJoinOtp(
+  env: Env,
+  context: PublicContext,
+  input: {
+    phone: string;
+    phoneHash: string;
+    ipHash: string;
+    deviceHash: string;
+    purpose: OtpPurpose;
+    payload: PendingJoinPayload;
+    now: Date;
+  },
+): Promise<Response> {
+  const businessId = context.qr.businessId;
+  const smsConfig = getSmsGatewayConfig(env);
+  if (!smsConfig.configured) {
+    throw new ApiError(503, 'Phone verification is temporarily unavailable.', {
+      reason: 'verification_unavailable',
+    });
+  }
+  await enforceThrottles(
+    env,
+    [
+      {
+        key: `loyalty:throttle:otp:${businessId}:${input.phoneHash}`,
+        limit: OTP_SEND_PHONE_LIMIT,
+        windowSeconds: OTP_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:otp:ip:${businessId}:${input.ipHash}`,
+        limit: OTP_SEND_IP_LIMIT,
+        windowSeconds: OTP_THROTTLE_WINDOW_SECONDS,
+      },
+    ],
+    'Too many attempts. Please wait a moment and try again.',
+  );
+  const challenge = await createOtpChallenge(env, {
+    businessId,
+    phoneE164: input.phone,
+    purpose: input.purpose,
+    pendingPayload: input.payload,
+    deviceHash: input.deviceHash,
+    now: input.now,
+  });
+  const text = `Dawer : votre code de vérification est ${challenge.code}. Valable ${OTP_TTL_MINUTES} minutes.`;
+  const sent = await sendSmsMessage(env, smsConfig, text, input.phone);
+  if (!sent.ok) {
+    const nowIso = input.now.toISOString();
+    try {
+      await env.DB.prepare(
+        `UPDATE loyalty_otp_challenges SET consumed_at = ?, updated_at = ?
+         WHERE id = ? AND business_id = ?`,
+      )
+        .bind(nowIso, nowIso, challenge.id, businessId)
+        .run();
+    } catch (error) {
+      console.error('loyalty.public.otp_cleanup_failed', error);
+    }
+    throw new ApiError(502, 'Unable to send verification code. Please try again.', {
+      reason: 'sms_failed',
+    });
+  }
+  return ok(
+    {
+      otpRequired: true,
+      challengeId: challenge.id,
+      phoneMasked: maskPhone(input.phone),
+      expiresAt: challenge.expiresAt,
+      purpose: input.purpose,
+    },
+    202,
+  );
 }
 
 async function handleJoin(request: Request, env: Env, code: string): Promise<Response> {
@@ -366,18 +881,28 @@ async function handleJoin(request: Request, env: Env, code: string): Promise<Res
   }
   await enforceTurnstile(request, env, input.turnstileToken, TURNSTILE_ACTION_JOIN);
 
+  const deviceHash = await deviceHashForRequest(env, request, input.deviceId);
+  const ipHash = await clientIpHash(env, request);
   const phoneHash = await sha256Hex(phone);
-  const throttleOk = await allowThrottle(
+  const businessId = context.qr.businessId;
+  await enforceThrottles(
     env,
-    `loyalty:throttle:join:${context.qr.businessId}:${phoneHash}`,
-    JOIN_THROTTLE_LIMIT,
-    JOIN_THROTTLE_WINDOW_SECONDS,
+    [
+      {
+        key: `loyalty:throttle:join:${businessId}:${phoneHash}`,
+        limit: JOIN_THROTTLE_LIMIT,
+        windowSeconds: JOIN_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:join:ip:${businessId}:${ipHash}`,
+        limit: JOIN_IP_THROTTLE_LIMIT,
+        windowSeconds: JOIN_THROTTLE_WINDOW_SECONDS,
+      },
+    ],
+    'Too many attempts. Please wait a moment and try again.',
   );
-  if (!throttleOk) {
-    throw new ApiError(429, 'Too many attempts. Please wait a moment and try again.');
-  }
 
-  await ensureLoyaltyProvisioned(env, context.qr.businessId);
+  await ensureLoyaltyProvisioned(env, businessId);
   const now = new Date();
   const nowIso = now.toISOString();
   const localDate = formatLocalDate(now, context.timezone);
@@ -386,148 +911,198 @@ async function handleJoin(request: Request, env: Env, code: string): Promise<Res
   let customer = await env.DB.prepare(
     `SELECT * FROM retention_customers WHERE business_id = ? AND phone_e164 = ? LIMIT 1`,
   )
-    .bind(context.qr.businessId, phone)
+    .bind(businessId, phone)
     .first<CustomerRow>();
 
   if (customer && customer.status !== 'active') {
     throw new ApiError(409, 'This phone number is not available for loyalty enrollment.');
   }
 
-  let createdCustomer = false;
-  if (!customer) {
-    const customerId = crypto.randomUUID();
-    const inserted = await env.DB.prepare(
-      `INSERT OR IGNORE INTO retention_customers (
-         id, business_id, full_name, phone_e164, email, preferred_locale,
-         marketing_customer_id, next_contact_after, do_not_contact_at,
-         do_not_contact_reason, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, 'active', ?, ?)`,
-    )
-      .bind(customerId, context.qr.businessId, firstName, phone, locale, nowIso, nowIso)
-      .run();
-    createdCustomer = Number(inserted.meta?.changes ?? 0) > 0;
-    customer = await env.DB.prepare(
-      `SELECT * FROM retention_customers WHERE business_id = ? AND phone_e164 = ? LIMIT 1`,
-    )
-      .bind(context.qr.businessId, phone)
-      .first<CustomerRow>();
-  }
-  if (!customer) {
-    throw new ApiError(500, 'Unable to create the loyalty profile.');
+  const pendingPayload: PendingJoinPayload = {
+    firstName,
+    locale,
+    whatsappConsent: input.whatsappConsent === undefined ? null : input.whatsappConsent,
+    qrId: context.qr.id,
+    qrPublicCode: context.qr.publicCode,
+    termsAcceptedAt: nowIso,
+  };
+
+  if (customer) {
+    const purpose: OtpPurpose = input.whatsappConsent !== undefined ? 'consent' : 'claim';
+    return await startJoinOtp(env, context, {
+      phone,
+      phoneHash,
+      ipHash,
+      deviceHash,
+      purpose,
+      payload: pendingPayload,
+      now,
+    });
   }
 
-  if (input.whatsappConsent === true) {
-    await env.DB.prepare(
-      `INSERT INTO retention_customer_consents (
-         id, business_id, customer_id, channel, status, source, evidence_hash,
-         occurred_at, updated_at
-       ) VALUES (?, ?, ?, 'whatsapp', 'granted', 'loyalty_qr', NULL, ?, ?)
-       ON CONFLICT(business_id, customer_id, channel) DO UPDATE SET
-         status = 'granted',
-         source = excluded.source,
-         occurred_at = excluded.occurred_at,
-         updated_at = excluded.updated_at`,
-    )
-      .bind(
-        crypto.randomUUID(),
-        context.qr.businessId,
-        customer.id,
-        nowIso,
-        nowIso,
-      )
-      .run();
-  }
-
-  let card = await loadCardByCustomer(env, context.qr.businessId, customer.id);
-  let createdCard = false;
-  if (!card) {
-    const cardId = crypto.randomUUID();
-    const welcomeCount = Number(context.program.welcome_stamp) === 1 ? 1 : 0;
-    const inserted = await env.DB.prepare(
-      `INSERT OR IGNORE INTO loyalty_cards (
-         id, business_id, customer_id, balance, lifetime_stamps, status,
-         credit_period_key, credit_period_count, last_credit_at, last_scan_at,
-         reward_unlocked_at, reward_expires_at, joined_via_qr_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'active', '', 0, NULL, ?, NULL, NULL, ?, ?, ?)`,
-    )
-      .bind(
-        cardId,
-        context.qr.businessId,
-        customer.id,
-        welcomeCount,
-        welcomeCount,
-        nowIso,
-        context.qr.id,
-        nowIso,
-        nowIso,
-      )
-      .run();
-    createdCard = Number(inserted.meta?.changes ?? 0) > 0;
-    card = await loadCardByCustomer(env, context.qr.businessId, customer.id);
-    if (card && createdCard) {
-      const welcomeCountApplied = Number(card.balance) === welcomeCount ? welcomeCount : 0;
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT OR IGNORE INTO loyalty_events (
-             id, business_id, card_id, type, delta, source, qr_code_id, actor_user_id,
-             note, idempotency_key, local_date, metadata, created_at
-           ) VALUES (?, ?, ?, 'join', ?, 'qr_scan', ?, NULL, NULL, ?, ?, ?, ?)`,
-        ).bind(
-          crypto.randomUUID(),
-          context.qr.businessId,
-          card.id,
-          welcomeCountApplied,
-          context.qr.id,
-          `loyalty:join:${card.id}`,
-          localDate,
-          JSON.stringify({
-            qrPublicCode: context.qr.publicCode,
-            locale,
-            whatsappConsent: input.whatsappConsent === true,
-            termsAcceptedAt: nowIso,
-            createdCustomer,
-          }),
-          nowIso,
-        ),
-        env.DB.prepare(
-          `UPDATE loyalty_qr_codes SET join_count = join_count + 1, updated_at = ?
-           WHERE id = ? AND business_id = ?`,
-        ).bind(nowIso, context.qr.id, context.qr.businessId),
-      ]);
-      await maybeEnqueueLoyaltyNotification(env, {
-        businessId: context.qr.businessId,
-        cardId: card.id,
-        customerId: customer.id,
-        kind: 'loyalty_welcome',
-        idempotencyKey: welcomeNotificationKey(card.id),
-        locale,
-      });
-      await writeAuditLog(env, {
-        businessId: context.qr.businessId,
-        userId: null,
-        action: 'loyalty.card.joined',
-        entityType: 'loyalty_card',
-        entityId: card.id,
-        metadata: {
-          qrId: context.qr.id,
-          qrPublicCode: context.qr.publicCode,
-          locale,
-          whatsappConsent: input.whatsappConsent === true,
-          termsAcceptedAt: nowIso,
-          welcomeStamp: welcomeCountApplied,
-          createdCustomer,
-        },
-      });
+  const ensured = await ensureCustomer(env, context, {
+    firstName,
+    phone,
+    locale,
+    nowIso,
+  });
+  customer = ensured.customer;
+  if (!ensured.createdCustomer) {
+    // Lost a creation race with a concurrent join: treat as a returning phone.
+    if (customer.status !== 'active') {
+      throw new ApiError(409, 'This phone number is not available for loyalty enrollment.');
     }
+    return await startJoinOtp(env, context, {
+      phone,
+      phoneHash,
+      ipHash,
+      deviceHash,
+      purpose: 'claim',
+      payload: pendingPayload,
+      now,
+    });
   }
-  if (!card) {
-    throw new ApiError(500, 'Unable to create the loyalty card.');
-  }
+  await applyWhatsAppConsent(env, businessId, customer.id, input.whatsappConsent, nowIso);
 
-  const token = await mintCardToken(env, context.qr.businessId, card.id);
+  const { card, createdCard } = await createJoinCardIfMissing(env, context, customer, {
+    locale,
+    whatsappConsent: pendingPayload.whatsappConsent,
+    termsAcceptedAt: nowIso,
+    createdCustomer: true,
+    verified: false,
+    now,
+    localDate,
+  });
+  const session = await createCardSession(env, businessId, card.id, deviceHash, now, {
+    revokeExisting: true,
+  });
   return ok(
     {
-      token,
+      token: session.token,
+      tokenExpiresAt: session.expiresAt,
+      card: publicCardPayload(card, context.program, customer, context.timezone, now),
+      program: publicProgramPayload(context.program, context.business.name),
+      business: publicBusinessPayload(context),
+      qr: publicQrPayload(context),
+      created: createdCard,
+    },
+    createdCard ? 201 : 200,
+  );
+}
+
+async function handleJoinVerify(request: Request, env: Env, code: string): Promise<Response> {
+  const context = await requirePublicContext(env, code);
+  const input = parseWithSchema(joinVerifySchema, await readJsonBody(request));
+  const businessId = context.qr.businessId;
+  const deviceHash = await deviceHashForRequest(env, request, input.deviceId);
+  const ipHash = await clientIpHash(env, request);
+  await enforceThrottles(
+    env,
+    [
+      {
+        key: `loyalty:throttle:otp-verify:${businessId}:${ipHash}`,
+        limit: OTP_VERIFY_IP_LIMIT,
+        windowSeconds: OTP_THROTTLE_WINDOW_SECONDS,
+      },
+    ],
+    'Too many attempts. Please wait a moment and try again.',
+  );
+
+  const verified = await verifyOtpChallenge(env, {
+    businessId,
+    challengeId: input.challengeId,
+    code: input.code,
+    deviceHash,
+  });
+  if (!verified.ok) {
+    if (verified.reason === 'too_many_attempts') {
+      throw new ApiError(429, 'Too many attempts. Please wait a moment and try again.', {
+        reason: 'otp_locked',
+      });
+    }
+    if (verified.reason === 'device_mismatch') {
+      throw new ApiError(403, 'This verification code was requested from another device.', {
+        reason: 'otp_device_mismatch',
+      });
+    }
+    throw new ApiError(
+      400,
+      'Invalid or expired verification code.',
+      { reason: verified.reason === 'expired' || verified.reason === 'consumed' ? 'otp_expired' : 'otp_invalid' },
+    );
+  }
+
+  const payload = parsePendingPayload(verified.challenge.pending_payload);
+  if (!payload) {
+    throw new ApiError(400, 'Verification session is no longer valid.', { reason: 'otp_invalid' });
+  }
+  await ensureLoyaltyProvisioned(env, businessId);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const localDate = formatLocalDate(now, context.timezone);
+  const phone = verified.challenge.phone_e164;
+
+  let customer = await env.DB.prepare(
+    `SELECT * FROM retention_customers WHERE business_id = ? AND phone_e164 = ? LIMIT 1`,
+  )
+    .bind(businessId, phone)
+    .first<CustomerRow>();
+  let createdCustomer = false;
+  if (customer && customer.status !== 'active') {
+    throw new ApiError(409, 'This phone number is not available for loyalty enrollment.');
+  }
+  if (!customer) {
+    const ensured = await ensureCustomer(env, context, {
+      firstName: payload.firstName,
+      phone,
+      locale: payload.locale,
+      nowIso,
+    });
+    customer = ensured.customer;
+    createdCustomer = ensured.createdCustomer;
+  } else {
+    await env.DB.prepare(
+      `UPDATE retention_customers SET preferred_locale = ?, updated_at = ?
+       WHERE id = ? AND business_id = ?`,
+    )
+      .bind(payload.locale, nowIso, customer.id, businessId)
+      .run();
+  }
+  await applyWhatsAppConsent(env, businessId, customer.id, payload.whatsappConsent, nowIso);
+
+  const existingCard = await loadCardByCustomer(env, businessId, customer.id);
+  let card: CardRow;
+  let createdCard = false;
+  if (!existingCard) {
+    const created = await createJoinCardIfMissing(env, context, customer, {
+      locale: payload.locale,
+      whatsappConsent: payload.whatsappConsent,
+      termsAcceptedAt: payload.termsAcceptedAt,
+      createdCustomer,
+      verified: true,
+      now,
+      localDate,
+    });
+    card = created.card;
+    createdCard = created.createdCard;
+  } else {
+    card = await applyPendingWelcomeForVerifiedCard(
+      env,
+      context,
+      existingCard,
+      customer,
+      now,
+      localDate,
+    );
+  }
+
+  const session = await createCardSession(env, businessId, card.id, deviceHash, now, {
+    revokeExisting: true,
+  });
+  return ok(
+    {
+      token: session.token,
+      tokenExpiresAt: session.expiresAt,
       card: publicCardPayload(card, context.program, customer, context.timezone, now),
       program: publicProgramPayload(context.program, context.business.name),
       business: publicBusinessPayload(context),
@@ -541,7 +1116,12 @@ async function handleJoin(request: Request, env: Env, code: string): Promise<Res
 async function handleSessionGet(request: Request, env: Env, code: string): Promise<Response> {
   const context = await requirePublicContext(env, code);
   const url = new URL(request.url);
-  const { card, customer } = await authenticateCard(env, context, url.searchParams.get('token'));
+  const { card, customer } = await authenticateCard(
+    env,
+    context,
+    request,
+    url.searchParams.get('token'),
+  );
   const now = new Date();
   const fresh = await expireRewardIfDue(env, card, context.timezone, now);
   return ok({
@@ -557,19 +1137,39 @@ async function handleCredit(request: Request, env: Env, code: string): Promise<R
   const context = await requirePublicContext(env, code);
   const input = parseWithSchema(creditSchema, await readJsonBody(request));
   await enforceTurnstile(request, env, input.turnstileToken, TURNSTILE_ACTION_CREDIT);
-  const { card: initialCard, customer } = await authenticateCard(env, context, input.token);
+  const { card: initialCard, customer, deviceHash } = await authenticateCard(
+    env,
+    context,
+    request,
+    input.token,
+  );
   const businessId = context.qr.businessId;
   const program = context.program;
+  const ipHash = await clientIpHash(env, request);
 
-  const throttleOk = await allowThrottle(
+  await enforceThrottles(
     env,
-    `loyalty:throttle:credit:${businessId}:${initialCard.id}`,
-    CREDIT_THROTTLE_LIMIT,
-    CREDIT_THROTTLE_WINDOW_SECONDS,
+    [
+      {
+        key: `loyalty:throttle:credit:${businessId}:${initialCard.id}`,
+        limit: CREDIT_THROTTLE_LIMIT,
+        windowSeconds: CREDIT_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:credit:device:${businessId}:${deviceHash}`,
+        limit: CREDIT_DEVICE_THROTTLE_LIMIT,
+        windowSeconds: CREDIT_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:credit:ip:${businessId}:${ipHash}`,
+        limit: CREDIT_IP_THROTTLE_LIMIT,
+        windowSeconds: CREDIT_THROTTLE_WINDOW_SECONDS,
+      },
+    ],
+    'Too many stamp requests. Please wait a moment and try again.',
   );
-  if (!throttleOk) {
-    throw new ApiError(429, 'Too many stamp requests. Please wait a moment and try again.');
-  }
+
+  await enforceGeofence(context, input);
 
   const now = new Date();
   const nowIso = now.toISOString();
@@ -580,7 +1180,7 @@ async function handleCredit(request: Request, env: Env, code: string): Promise<R
   const creditLimit = Number(program.credit_limit);
   const target = Number(program.target_stamps);
 
-  let card = await expireRewardIfDue(env, initialCard, timezone, now);
+  const card = await expireRewardIfDue(env, initialCard, timezone, now);
   const requestId = input.requestId ?? crypto.randomUUID();
   const eventKey = `loyalty:earn:${card.id}:${requestId}`;
 
@@ -790,19 +1390,37 @@ async function handleGenerateRedemption(
 ): Promise<Response> {
   const context = await requirePublicContext(env, code);
   const input = parseWithSchema(tokenSchema, await readJsonBody(request));
-  const { card: initialCard, customer } = await authenticateCard(env, context, input.token);
+  const { card: initialCard, customer, deviceHash } = await authenticateCard(
+    env,
+    context,
+    request,
+    input.token,
+  );
   const businessId = context.qr.businessId;
   const program = context.program;
+  const ipHash = await clientIpHash(env, request);
 
-  const throttleOk = await allowThrottle(
+  await enforceThrottles(
     env,
-    `loyalty:throttle:code:${businessId}:${initialCard.id}`,
-    CODE_THROTTLE_LIMIT,
-    CODE_THROTTLE_WINDOW_SECONDS,
+    [
+      {
+        key: `loyalty:throttle:code:${businessId}:${initialCard.id}`,
+        limit: CODE_THROTTLE_LIMIT,
+        windowSeconds: CODE_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:code:device:${businessId}:${deviceHash}`,
+        limit: CODE_DEVICE_THROTTLE_LIMIT,
+        windowSeconds: CODE_THROTTLE_WINDOW_SECONDS,
+      },
+      {
+        key: `loyalty:throttle:code:ip:${businessId}:${ipHash}`,
+        limit: CODE_IP_THROTTLE_LIMIT,
+        windowSeconds: CODE_THROTTLE_WINDOW_SECONDS,
+      },
+    ],
+    'Too many reward code requests. Please wait a moment and try again.',
   );
-  if (!throttleOk) {
-    throw new ApiError(429, 'Too many reward code requests. Please wait a moment and try again.');
-  }
 
   const now = new Date();
   const nowIso = now.toISOString();
@@ -884,7 +1502,7 @@ export async function handleLoyaltyPublicRoute(request: Request, env: Env): Prom
     }
     const rest = url.pathname.slice(prefix.length).replace(/^\/+|\/+$/g, '');
     const segments = rest ? rest.split('/').filter(Boolean) : [];
-    if (segments.length === 0 || segments.length > 2) {
+    if (segments.length === 0 || segments.length > 3) {
       return fail('Not found.', 404);
     }
     let code: string;
@@ -894,8 +1512,16 @@ export async function handleLoyaltyPublicRoute(request: Request, env: Env): Prom
       return fail('Not found.', 404);
     }
     const method = request.method.toUpperCase();
-    const action = segments[1] ?? null;
 
+    if (segments.length === 3) {
+      if (segments[1] !== 'join' || segments[2] !== 'verify') {
+        return fail('Not found.', 404);
+      }
+      if (method !== 'POST') return methodNotAllowed(['POST']);
+      return await handleJoinVerify(request, env, code);
+    }
+
+    const action = segments[1] ?? null;
     if (action === null) {
       if (method !== 'GET') return methodNotAllowed(['GET']);
       return await handleConfigGet(request, env, code);

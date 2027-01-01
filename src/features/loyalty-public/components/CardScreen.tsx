@@ -26,6 +26,7 @@ import type {
   Palette,
   PublicBusiness,
   PublicProgram,
+  PublicQr,
   RedemptionState,
 } from '../types';
 import { BrandMark } from './BrandMark';
@@ -39,6 +40,7 @@ type CardScreenProps = {
   card: LoyaltyCard;
   program: PublicProgram;
   business: PublicBusiness;
+  qr: PublicQr;
   turnstileSiteKey: string | null;
   locale: LoyaltyLocale;
   t: LoyaltyCopy;
@@ -57,12 +59,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function getBrowserPosition(): Promise<{ latitude: number; longitude: number }> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('geolocation_unavailable'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+      },
+      (error) => reject(error),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+    );
+  });
+}
+
 export function CardScreen({
   code,
   token,
   card,
   program,
   business,
+  qr,
   turnstileSiteKey,
   locale,
   t,
@@ -89,6 +111,8 @@ export function CardScreen({
   const needsTurnstile =
     Boolean(turnstileSiteKey) && !rewardReady && !archived && !periodLimited;
   const earnBlockedByCaptcha = needsTurnstile && !turnstileToken;
+  const requiresLocation = qr.latitude !== null && qr.longitude !== null;
+  const welcomePending = Boolean(card.welcomeStampPending) && !archived;
 
   useEffect(() => {
     if (!feedback) return;
@@ -141,11 +165,23 @@ export function CardScreen({
     }
     setEarning(true);
     setCreditError(null);
+    let apiCalled = false;
     try {
+      let coords: { latitude: number; longitude: number } | undefined;
+      if (requiresLocation) {
+        try {
+          coords = await getBrowserPosition();
+        } catch {
+          setCreditError(t.geolocationUnavailable);
+          return;
+        }
+      }
+      apiCalled = true;
       const response = await creditLoyalty(code, {
         token,
         requestId: createRequestId(),
         ...(turnstileToken ? { turnstileToken } : {}),
+        ...(coords ? coords : {}),
       });
       onCardChange(response.card);
       if (response.rewardUnlocked) {
@@ -199,7 +235,7 @@ export function CardScreen({
       }
     } finally {
       setEarning(false);
-      if (needsTurnstile) {
+      if (needsTurnstile && apiCalled) {
         setTurnstileToken(null);
         setResetSignal((value) => value + 1);
       }
@@ -284,6 +320,26 @@ export function CardScreen({
           {t.greeting(card.firstName)}
         </h1>
       </div>
+
+      {welcomePending && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-2xl border p-3.5 text-start"
+          style={{
+            backgroundColor: withAlpha(palette.accent, 0.12),
+            borderColor: withAlpha(palette.accent, 0.35),
+          }}
+        >
+          <Sparkles
+            className="mt-0.5 h-4 w-4 shrink-0"
+            style={{ color: palette.primary }}
+            aria-hidden="true"
+          />
+          <p className="text-xs leading-relaxed" style={{ color: palette.textColor }}>
+            {t.welcomePendingNotice}
+          </p>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -553,6 +609,11 @@ export function CardScreen({
           <p className="text-center text-xs" style={{ color: palette.mutedColor }}>
             {t.earnHint}
           </p>
+          {requiresLocation && (
+            <p className="text-center text-xs" style={{ color: palette.mutedColor }}>
+              {t.locationHint}
+            </p>
+          )}
         </div>
       )}
 

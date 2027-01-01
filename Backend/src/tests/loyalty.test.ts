@@ -23,6 +23,18 @@ let env: Env;
 let alice: SeededMerchant;
 let bob: SeededMerchant;
 let staff: SeededMerchant;
+let manager: SeededMerchant;
+
+type SmsRecord = { phone: string; text: string; code: string | null };
+let smsLog: SmsRecord[] = [];
+let defaultFetchMock: ReturnType<typeof vi.fn>;
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
 
 async function readBody(response: Response): Promise<any> {
   return (await response.json()) as any;
@@ -41,32 +53,52 @@ async function api(
   return handleLoyaltyRoute(jsonRequest(`/api/loyalty${path}`, method, payload, token), env);
 }
 
+type PublicApiOptions = { device?: string; ip?: string };
+
 async function publicApi(
   code: string,
   action: string | null,
   method = 'GET',
   payload?: unknown,
   query = '',
+  options: PublicApiOptions = {},
 ): Promise<Response> {
   const suffix = action ? `/${action}` : '';
-  return handleLoyaltyPublicRoute(
-    jsonRequest(`/api/public/loyalty/${code}${suffix}${query}`, method, payload),
-    env,
-  );
+  const headers: Record<string, string> = {};
+  if (payload !== undefined) headers['content-type'] = 'application/json';
+  if (options.device) headers['x-loyalty-device'] = options.device;
+  if (options.ip) headers['cf-connecting-ip'] = options.ip;
+  const request = new Request(`https://example.test/api/public/loyalty/${code}${suffix}${query}`, {
+    method,
+    headers,
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+  });
+  return handleLoyaltyPublicRoute(request, env);
 }
 
-async function addStaff(): Promise<SeededMerchant> {
+async function addMember(role: 'STAFF' | 'MANAGER'): Promise<SeededMerchant> {
   const member = await seedMerchant(db, {
-    email: `staff-${crypto.randomUUID()}@example.test`,
+    email: `${role.toLowerCase()}-${crypto.randomUUID()}@example.test`,
     withBusiness: false,
   });
   db.prepare(
     `INSERT INTO business_members (id, business_id, user_id, role, created_at)
-     VALUES (?, ?, ?, 'STAFF', ?)`,
+     VALUES (?, ?, ?, ?, ?)`,
   )
-    .bind(crypto.randomUUID(), alice.businessId, member.userId, new Date().toISOString())
+    .bind(crypto.randomUUID(), alice.businessId, member.userId, role, new Date().toISOString())
     .run();
   return member;
+}
+
+async function addStaff(): Promise<SeededMerchant> {
+  return addMember('STAFF');
+}
+
+function lastSmsCode(phone?: string): string {
+  const entries = [...smsLog].reverse();
+  const entry = phone ? entries.find((item) => item.phone === phone) ?? entries[0] : entries[0];
+  if (!entry?.code) throw new Error('No SMS verification code was sent.');
+  return entry.code;
 }
 
 async function setProgram(overrides: Record<string, unknown> = {}): Promise<any> {
@@ -99,21 +131,41 @@ async function createQr(payload: Record<string, unknown> = {}): Promise<any> {
 async function join(
   code: string,
   payload: Record<string, unknown> = {},
+  options: PublicApiOptions = {},
 ): Promise<{ response: Response; body: any }> {
-  const response = await publicApi(code, 'join', 'POST', {
-    firstName: 'Amira Ben Ali',
-    phone: '22123456',
-    acceptTerms: true,
-    ...payload,
-  });
+  const withTurnstile =
+    'turnstileToken' in payload ? payload : { ...payload, turnstileToken: 'join-ok' };
+  const response = await publicApi(
+    code,
+    'join',
+    'POST',
+    {
+      firstName: 'Amira Ben Ali',
+      phone: '22123456',
+      acceptTerms: true,
+      ...withTurnstile,
+    },
+    '',
+    options,
+  );
   return { response, body: response.status < 400 ? await readBody(response) : null };
+}
+
+async function verifyJoin(
+  code: string,
+  challengeId: string,
+  otpCode: string,
+  options: PublicApiOptions = {},
+): Promise<Response> {
+  return publicApi(code, 'join/verify', 'POST', { challengeId, code: otpCode }, '', options);
 }
 
 async function joinOk(
   code: string,
   payload: Record<string, unknown> = {},
+  options: PublicApiOptions = {},
 ): Promise<any> {
-  const { response, body } = await join(code, payload);
+  const { response, body } = await join(code, payload, options);
   expect(response.status, JSON.stringify(body)).toBe(201);
   expectNoStore(response);
   return body;
@@ -124,7 +176,9 @@ async function credit(
   token: string,
   payload: Record<string, unknown> = {},
 ): Promise<{ response: Response; body: any; error: any }> {
-  const response = await publicApi(code, 'credit', 'POST', { token, ...payload });
+  const withTurnstile =
+    'turnstileToken' in payload ? payload : { ...payload, turnstileToken: 'credit-ok' };
+  const response = await publicApi(code, 'credit', 'POST', { token, ...withTurnstile });
   const body = await readBody(response);
   return { response, body, error: body?.details };
 }
@@ -157,9 +211,41 @@ beforeEach(async () => {
   testEnv = createTestEnv();
   db = testEnv.DB;
   env = testEnv as unknown as Env;
+  env.TURNSTILE_SECRET_KEY = 'turnstile-secret.test';
+  env.SMS_GATEWAY_URL = 'https://sms-gateway.test';
+  env.SMS_GATEWAY_USER = 'sms-user';
+  env.SMS_GATEWAY_PASSWORD = 'sms-pass';
+  smsLog = [];
+  defaultFetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('challenges.cloudflare.com/turnstile/v0/siteverify')) {
+      const params = new URLSearchParams(String(init?.body ?? ''));
+      const token = params.get('response') ?? '';
+      if (token === 'bad-token') return jsonResponse({ success: false });
+      const action = token.startsWith('credit') ? 'loyalty_credit' : 'loyalty_join';
+      return jsonResponse({ success: true, action });
+    }
+    if (url.startsWith('https://sms-gateway.test/message')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        textMessage?: { text?: string };
+        phoneNumbers?: string[];
+      };
+      const text = body.textMessage?.text ?? '';
+      const match = /\b(\d{6})\b/.exec(text);
+      smsLog.push({
+        phone: body.phoneNumbers?.[0] ?? '',
+        text,
+        code: match?.[1] ?? null,
+      });
+      return jsonResponse({ id: `sms-${smsLog.length}` });
+    }
+    return jsonResponse({ success: false }, 404);
+  });
+  vi.stubGlobal('fetch', defaultFetchMock);
   alice = await seedMerchant(db, { businessName: 'Alice Beauty' });
   bob = await seedMerchant(db, { businessName: 'Bob Shop' });
   staff = await addStaff();
+  manager = await addMember('MANAGER');
 });
 
 afterEach(() => {
@@ -180,8 +266,18 @@ describe('loyalty authenticated routing, auth and program configuration', () => 
 
     const forbidden = await api('/program', 'GET', undefined, staff.token);
     expect(forbidden.status).toBe(200);
-    expect((await readBody(forbidden)).permissions).toEqual({ canManage: false });
+    expect((await readBody(forbidden)).permissions).toEqual({
+      canManage: false,
+      canAdjustCards: false,
+    });
     expectNoStore(forbidden);
+
+    const managerView = await api('/program', 'GET', undefined, manager.token);
+    expect(managerView.status).toBe(200);
+    expect((await readBody(managerView)).permissions).toEqual({
+      canManage: false,
+      canAdjustCards: true,
+    });
 
     const unknown = await api('/nope');
     expect(unknown.status).toBe(404);
@@ -207,7 +303,7 @@ describe('loyalty authenticated routing, auth and program configuration', () => 
     const response = await api('/program');
     expect(response.status).toBe(200);
     const payload = await readBody(response);
-    expect(payload.permissions).toEqual({ canManage: true });
+    expect(payload.permissions).toEqual({ canManage: true, canAdjustCards: true });
     expect(payload.business).toEqual({
       name: 'Alice Beauty',
       logo: null,
@@ -382,6 +478,41 @@ describe('loyalty QR codes', () => {
       'loyalty.qr.deactivated',
     ]);
   });
+
+  it('stores optional venue geofence settings and rejects incomplete or out-of-range coordinates', async () => {
+    await api('/program');
+    const venue = await createQr({ latitude: 36.8065, longitude: 10.1815, radiusM: 250 });
+    expect(venue).toMatchObject({ latitude: 36.8065, longitude: 10.1815, radiusM: 250 });
+
+    const invalidCreatePayloads: Array<Record<string, unknown>> = [
+      { latitude: 91, longitude: 10.1815 },
+      { latitude: 36.8065, longitude: 181 },
+      { latitude: 36.8065 },
+      { latitude: null, longitude: 10.1815 },
+      { radiusM: 29 },
+      { radiusM: 5001 },
+      { radiusM: 150.5 },
+    ];
+    for (const payload of invalidCreatePayloads) {
+      const response = await api('/qr', 'POST', payload);
+      expect(response.status, JSON.stringify(payload)).toBe(400);
+    }
+
+    const patched = await api(`/qr/${venue.id}`, 'PATCH', {
+      latitude: null,
+      longitude: null,
+      radiusM: 300,
+    });
+    expect(patched.status).toBe(200);
+    expect((await readBody(patched)).qr).toMatchObject({
+      latitude: null,
+      longitude: null,
+      radiusM: 300,
+    });
+
+    const partialPatch = await api(`/qr/${venue.id}`, 'PATCH', { latitude: 36.8 });
+    expect(partialPatch.status).toBe(400);
+  });
 });
 
 describe('loyalty public config, join and card session', () => {
@@ -408,15 +539,35 @@ describe('loyalty public config, join and card session', () => {
       publicCode: code,
       label: 'Comptoir',
       location: 'Entrée',
+      latitude: null,
+      longitude: null,
+      radiusM: 150,
     });
     expect(payload.turnstileSiteKey).toBeNull();
     expect(payload.program).not.toHaveProperty('retentionServiceId');
 
-    const scanCount = db.query<{ scan_count: number }>(
-      'SELECT scan_count FROM loyalty_qr_codes WHERE id = ?',
-      qr.id,
-    )[0].scan_count;
-    expect(scanCount).toBe(1);
+    const scanCountOf = () =>
+      db.query<{ scan_count: number }>(
+        'SELECT scan_count FROM loyalty_qr_codes WHERE id = ?',
+        qr.id,
+      )[0].scan_count;
+    expect(scanCountOf()).toBe(1);
+
+    // Repeat scans from the same device/IP on the same day do not inflate the
+    // counter, while a different device counts as a new scan.
+    expect((await publicApi(code, null, 'GET')).status).toBe(200);
+    expect(scanCountOf()).toBe(1);
+    expect((await publicApi(code, null, 'GET', undefined, '', { device: 'device-other' })).status).toBe(200);
+    expect(scanCountOf()).toBe(2);
+    // A missing KV guard skips counting rather than failing the config read.
+    const savedTokens = (env as any).TOKENS;
+    (env as any).TOKENS = undefined;
+    try {
+      expect((await publicApi(code, null, 'GET', undefined, '', { device: 'device-third' })).status).toBe(200);
+      expect(scanCountOf()).toBe(2);
+    } finally {
+      (env as any).TOKENS = savedTokens;
+    }
 
     // Unknown code.
     const unknown = await publicApi('ZZZZZZZZZZ', null, 'GET');
@@ -460,12 +611,16 @@ describe('loyalty public config, join and card session', () => {
     const blankName = await join(code, { firstName: '   ' });
     expect(blankName.response.status).toBe(400);
 
-    const first = await joinOk(code, {
-      firstName: 'Amira Ben Ali',
-      phone: '22123456',
-      whatsappConsent: true,
-      locale: 'en',
-    });
+    const first = await joinOk(
+      code,
+      {
+        firstName: 'Amira Ben Ali',
+        phone: '22123456',
+        whatsappConsent: true,
+        locale: 'en',
+      },
+      { device: 'device-old' },
+    );
     expect(first.created).toBe(true);
     expect(first.card).toMatchObject({
       firstName: 'Amira',
@@ -475,8 +630,10 @@ describe('loyalty public config, join and card session', () => {
       status: 'active',
       rewardReady: false,
       stampsRemaining: 3,
+      welcomeStampPending: false,
     });
-    expect(first.token).toMatch(/^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/);
+    expect(first.token).toMatch(/^cs_[0-9a-f]{64}$/);
+    expect(first.tokenExpiresAt).toEqual(expect.any(String));
     // Public payload only exposes first name and progress.
     const serialized = JSON.stringify(first);
     expect(serialized).not.toContain('22123456');
@@ -525,8 +682,23 @@ describe('loyalty public config, join and card session', () => {
     const qrAfter = db.query<any>('SELECT * FROM loyalty_qr_codes WHERE id = ?', qr.id)[0];
     expect(qrAfter.join_count).toBe(1);
 
-    // Same card via token.
-    const session = await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(first.token)}`);
+    const sessionRows = db.query<any>(
+      'SELECT * FROM loyalty_card_sessions WHERE card_id = ?',
+      cardRow.id,
+    );
+    expect(sessionRows).toHaveLength(1);
+    expect(sessionRows[0].token_hash).not.toBe(first.token);
+    expect(sessionRows[0].device_hash).toBeTruthy();
+
+    // Same card via token, from the device that created the session.
+    const session = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(first.token)}`,
+      { device: 'device-old' },
+    );
     expect(session.status).toBe(200);
     expectNoStore(session);
     const sessionBody = await readBody(session);
@@ -534,20 +706,84 @@ describe('loyalty public config, join and card session', () => {
     expect(sessionBody.card.balance).toBe(0);
     expect(sessionBody.program.targetStamps).toBe(3);
 
-    // Reopen on a new device with the same phone: same card, no duplicate.
-    const reopenResult = await join(code, {
-      firstName: 'Amira B.',
-      phone: '+21622123456',
-      locale: 'fr',
-    });
-    expect(reopenResult.response.status, JSON.stringify(reopenResult.body)).toBe(200);
+    // The opaque session token cannot be replayed from another device.
+    const stolen = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(first.token)}`,
+      { device: 'device-attacker' },
+    );
+    expect(stolen.status).toBe(401);
+    expect((await readBody(stolen)).details).toEqual({ reason: 'new_device' });
+
+    // Reopen with the same phone on a new device: SMS OTP, same card, no duplicate.
+    const reopenResult = await join(
+      code,
+      {
+        firstName: 'Amira B.',
+        phone: '+21622123456',
+        locale: 'fr',
+      },
+      { device: 'device-new' },
+    );
+    expect(reopenResult.response.status, JSON.stringify(reopenResult.body)).toBe(202);
     expectNoStore(reopenResult.response);
-    const reopened = reopenResult.body;
+    const otp = reopenResult.body;
+    expect(otp).toMatchObject({
+      otpRequired: true,
+      purpose: 'claim',
+      phoneMasked: expect.stringMatching(/3456$/),
+      expiresAt: expect.any(String),
+    });
+    expect(otp.challengeId).toEqual(expect.any(String));
+    expect(otp.token).toBeUndefined();
+    expect(smsLog).toHaveLength(1);
+
+    const otpCode = lastSmsCode('+21622123456');
+    const mismatched = await verifyJoin(code, otp.challengeId, otpCode, {
+      device: 'device-attacker',
+    });
+    expect(mismatched.status).toBe(403);
+    expect((await readBody(mismatched)).details).toEqual({ reason: 'otp_device_mismatch' });
+
+    const verifiedResponse = await verifyJoin(code, otp.challengeId, otpCode, {
+      device: 'device-new',
+    });
+    expect(verifiedResponse.status).toBe(200);
+    expectNoStore(verifiedResponse);
+    const reopened = await readBody(verifiedResponse);
     expect(reopened.created).toBe(false);
     expect(reopened.card.id).toBe(first.card.id);
-    // Access tokens are deterministic per card, so every device gets the same stable link.
-    expect(reopened.token).toBe(first.token);
-    expect((await publicApi(code, 'card', 'GET', undefined, `?token=${encodeURIComponent(reopened.token)}`)).status).toBe(200);
+    expect(reopened.token).not.toBe(first.token);
+    expect(reopened.token).toMatch(/^cs_[0-9a-f]{64}$/);
+
+    // Verifying revokes the previous session.
+    expect(
+      (
+        await publicApi(
+          code,
+          'card',
+          'GET',
+          undefined,
+          `?token=${encodeURIComponent(first.token)}`,
+          { device: 'device-old' },
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await publicApi(
+          code,
+          'card',
+          'GET',
+          undefined,
+          `?token=${encodeURIComponent(reopened.token)}`,
+          { device: 'device-new' },
+        )
+      ).status,
+    ).toBe(200);
 
     const cards = db.query<any>(
       'SELECT * FROM loyalty_cards WHERE business_id = ?',
@@ -560,29 +796,227 @@ describe('loyalty public config, join and card session', () => {
       first.card.id,
     );
     expect(joins).toHaveLength(1);
+    const updatedCustomer = db.query<any>(
+      'SELECT preferred_locale FROM retention_customers WHERE id = ?',
+      customer.id,
+    )[0];
+    expect(updatedCustomer.preferred_locale).toBe('fr');
   });
 
-  it('applies the welcome stamp once when enabled', async () => {
+  it('defers the welcome stamp for new phones until the number is verified, then applies it once', async () => {
     const { code } = await setupPublic({ welcomeStamp: true, targetStamps: 3 });
-    const joined = await joinOk(code);
+    const joined = await joinOk(code, { phone: '22123456' }, { device: 'device-w' });
     expect(joined.card).toMatchObject({
-      balance: 1,
-      lifetimeStamps: 1,
-      stampsRemaining: 2,
+      balance: 0,
+      lifetimeStamps: 0,
+      stampsRemaining: 3,
       status: 'active',
+      welcomeStampPending: true,
     });
     const joinEvent = db.query<any>(
       `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'join'`,
       alice.businessId,
       joined.card.id,
     )[0];
-    expect(joinEvent.delta).toBe(1);
+    expect(joinEvent.delta).toBe(0);
+    expect(JSON.parse(joinEvent.metadata)).toMatchObject({
+      welcomeStamp: 0,
+      welcomeStampPending: true,
+      verified: false,
+    });
+    expect(
+      db.query<any>('SELECT welcome_stamp_pending FROM loyalty_cards WHERE id = ?', joined.card.id)[0]
+        .welcome_stamp_pending,
+    ).toBe(1);
 
-    // Reopening does not grant the welcome stamp again.
-    const reopened = await join(code);
-    expect(reopened.response.status).toBe(200);
-    expect(reopened.body.created).toBe(false);
-    expect(reopened.body.card.balance).toBe(1);
+    // Reopening an existing phone requires OTP; verifying applies the welcome stamp.
+    const reopened = await join(code, { phone: '22123456' }, { device: 'device-w' });
+    expect(reopened.response.status).toBe(202);
+    expect(reopened.body.purpose).toBe('claim');
+    const verified = await verifyJoin(
+      code,
+      reopened.body.challengeId,
+      lastSmsCode('+21622123456'),
+      { device: 'device-w' },
+    );
+    expect(verified.status).toBe(200);
+    expect((await readBody(verified)).card).toMatchObject({
+      balance: 1,
+      lifetimeStamps: 1,
+      stampsRemaining: 2,
+      status: 'active',
+      welcomeStampPending: false,
+    });
+    const welcomeEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'earn'`,
+      alice.businessId,
+      joined.card.id,
+    );
+    expect(welcomeEvents).toHaveLength(1);
+    expect(welcomeEvents[0]).toMatchObject({
+      delta: 1,
+      note: 'welcome_stamp',
+      idempotency_key: `loyalty:welcome:${joined.card.id}`,
+    });
+
+    // Later verifications never grant the welcome stamp again.
+    const again = await join(code, { phone: '22123456' }, { device: 'device-w' });
+    expect(again.response.status).toBe(202);
+    const againVerified = await verifyJoin(
+      code,
+      again.body.challengeId,
+      lastSmsCode('+21622123456'),
+      { device: 'device-w' },
+    );
+    expect(againVerified.status).toBe(200);
+    const againBody = await readBody(againVerified);
+    expect(againBody.card).toMatchObject({
+      balance: 1,
+      lifetimeStamps: 1,
+      welcomeStampPending: false,
+    });
+    expect(
+      db.query<any>(
+        `SELECT id FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'earn'`,
+        alice.businessId,
+        joined.card.id,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('slides card sessions on use and rejects expired sessions', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    const { code } = await setupPublic();
+    const joined = await joinOk(code, {}, { device: 'device-slide' });
+    expect(joined.tokenExpiresAt).toBe('2026-04-09T10:00:00.000Z');
+
+    vi.setSystemTime(new Date('2026-04-08T09:59:00.000Z'));
+    const session = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(joined.token)}`,
+      { device: 'device-slide' },
+    );
+    expect(session.status).toBe(200);
+    const row = db.query<any>(
+      'SELECT expires_at, last_seen_at FROM loyalty_card_sessions WHERE card_id = ?',
+      joined.card.id,
+    )[0];
+    expect(row).toMatchObject({
+      last_seen_at: '2026-04-08T09:59:00.000Z',
+      expires_at: '2026-05-08T09:59:00.000Z',
+    });
+
+    vi.setSystemTime(new Date('2026-05-08T10:00:01.000Z'));
+    const expired = await publicApi(
+      code,
+      'card',
+      'GET',
+      undefined,
+      `?token=${encodeURIComponent(joined.token)}`,
+      { device: 'device-slide' },
+    );
+    expect(expired.status).toBe(401);
+    expect((await readBody(expired)).details).toEqual({ reason: 'session_expired' });
+  });
+
+  it('requires verified SMS consent changes and locks OTP challenges after repeated failures', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    const { code } = await setupPublic();
+    await joinOk(code, { phone: '22123456', whatsappConsent: true }, { device: 'device-a' });
+
+    const consentRequest = await join(
+      code,
+      { phone: '22123456', whatsappConsent: false },
+      { device: 'device-b' },
+    );
+    expect(consentRequest.response.status).toBe(202);
+    expect(consentRequest.body.purpose).toBe('consent');
+    const challengeId = consentRequest.body.challengeId as string;
+    const realCode = lastSmsCode('+21622123456');
+    const wrongCode = realCode === '000000' ? '111111' : '000000';
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const wrong = await verifyJoin(code, challengeId, wrongCode, { device: 'device-b' });
+      expect(wrong.status, `attempt ${attempt + 1}`).toBe(400);
+      expect((await readBody(wrong)).details).toEqual({ reason: 'otp_invalid' });
+    }
+    const locked = await verifyJoin(code, challengeId, realCode, { device: 'device-b' });
+    expect(locked.status).toBe(429);
+    expect((await readBody(locked)).details).toEqual({ reason: 'otp_locked' });
+
+    // Request a fresh challenge and verify the consent change.
+    const retry = await join(
+      code,
+      { phone: '22123456', whatsappConsent: false },
+      { device: 'device-b' },
+    );
+    expect(retry.response.status).toBe(202);
+    const verified = await verifyJoin(
+      code,
+      retry.body.challengeId,
+      lastSmsCode('+21622123456'),
+      { device: 'device-b' },
+    );
+    expect(verified.status).toBe(200);
+    const consent = db.query<any>(
+      `SELECT status FROM retention_customer_consents
+       WHERE business_id = ? AND customer_id = (
+         SELECT id FROM retention_customers WHERE business_id = ? AND phone_e164 = ?
+       ) AND channel = 'whatsapp'`,
+      alice.businessId,
+      alice.businessId,
+      '+21622123456',
+    )[0];
+    expect(consent.status).toBe('revoked');
+
+    // Expired challenges are rejected as otp_expired.
+    const expiring = await join(code, { phone: '22123456' }, { device: 'device-b' });
+    expect(expiring.response.status).toBe(202);
+    vi.setSystemTime(new Date(Date.parse(FIXED_NOW) + 11 * 60_000));
+    const expired = await verifyJoin(
+      code,
+      expiring.body.challengeId,
+      lastSmsCode('+21622123456'),
+      { device: 'device-b' },
+    );
+    expect(expired.status).toBe(400);
+    expect((await readBody(expired)).details).toEqual({ reason: 'otp_expired' });
+  });
+
+  it('enforces the QR venue geofence on self-stamping', async () => {
+    await api('/program');
+    const qr = await createQr({ latitude: 36.8065, longitude: 10.1815, radiusM: 120 });
+    const code = qr.publicCode as string;
+    const config = await readBody(await publicApi(code, null, 'GET'));
+    expect(config.qr).toMatchObject({
+      latitude: 36.8065,
+      longitude: 10.1815,
+      radiusM: 120,
+    });
+
+    const joined = await joinOk(code);
+    const missing = await credit(code, joined.token);
+    expect(missing.response.status).toBe(403);
+    expect(missing.error).toEqual({ reason: 'geofence_required' });
+
+    const outside = await credit(code, joined.token, {
+      latitude: 36.9,
+      longitude: 10.1815,
+    });
+    expect(outside.response.status).toBe(403);
+    expect(outside.error).toEqual({ reason: 'geofence_outside', radiusM: 120 });
+
+    const inside = await credit(code, joined.token, {
+      latitude: 36.8066,
+      longitude: 10.1815,
+    });
+    expect(inside.response.status).toBe(200);
+    expect(inside.body.card).toMatchObject({ balance: 1, lifetimeStamps: 1 });
   });
 
   it('rejects invalid, foreign-tenant and archived-customer access', async () => {
@@ -616,10 +1050,21 @@ describe('loyalty public config, join and card session', () => {
     expect(archivedJoin.response.status).toBe(409);
   });
 
-  it('enforces phone/card throttles and Turnstile when configured', async () => {
+  it('enforces fail-closed Turnstile, phone/card/device/IP throttles', async () => {
     const { code } = await setupPublic();
-    // Production path: the Workers Rate Limiting binding handles per-phone
-    // throttles without writing to KV.
+
+    // Missing Turnstile secret fails closed instead of silently disabling checks.
+    (env as any).TURNSTILE_SECRET_KEY = undefined;
+    const unconfigured = await join(code, { phone: '27111222' });
+    expect(unconfigured.response.status).toBe(403);
+    expect((await readBody(unconfigured.response)).details).toEqual({
+      reason: 'turnstile',
+      code: 'turnstile_unconfigured',
+    });
+    (env as any).TURNSTILE_SECRET_KEY = 'turnstile-secret.test';
+
+    // Production path: the Workers Rate Limiting binding handles throttles
+    // without writing to KV. Limiter denials and limiter errors fail closed.
     const rateLimit = vi.fn(async () => ({ success: false }));
     (env as Env & { LOYALTY_RATE_LIMITER?: { limit: typeof rateLimit } }).LOYALTY_RATE_LIMITER = {
       limit: rateLimit,
@@ -629,6 +1074,8 @@ describe('loyalty public config, join and card session', () => {
     expect(rateLimit).toHaveBeenCalledWith({
       key: expect.stringContaining(`loyalty:throttle:join:${alice.businessId}:`),
     });
+    rateLimit.mockRejectedValueOnce(new Error('limiter down'));
+    expect((await join(code)).response.status).toBe(429);
     (env as unknown as Record<string, unknown>).LOYALTY_RATE_LIMITER = undefined;
 
     const phoneHash = await sha256Hex('+21622123456');
@@ -642,42 +1089,86 @@ describe('loyalty public config, join and card session', () => {
     const throttledCredit = await credit(code, joined.token);
     expect(throttledCredit.response.status).toBe(429);
     await env.TOKENS.put(`loyalty:throttle:credit:${alice.businessId}:${joined.card.id}`, '0');
+
+    // Device and IP buckets are enforced alongside the per-card bucket.
+    const seenCreditKeys: string[] = [];
+    const deviceLimiter = vi.fn(async ({ key }: { key: string }) => {
+      seenCreditKeys.push(key);
+      return { success: !key.includes(':credit:device:') };
+    });
+    (env as Env & { LOYALTY_RATE_LIMITER?: { limit: typeof deviceLimiter } }).LOYALTY_RATE_LIMITER = {
+      limit: deviceLimiter,
+    };
+    expect((await credit(code, joined.token)).response.status).toBe(429);
+    expect(seenCreditKeys).toEqual([
+      `loyalty:throttle:credit:${alice.businessId}:${joined.card.id}`,
+      expect.stringContaining(`loyalty:throttle:credit:device:${alice.businessId}:`),
+    ]);
+    const ipLimiter = vi.fn(async ({ key }: { key: string }) => ({
+      success: !key.includes(':credit:ip:'),
+    }));
+    (env as Env & { LOYALTY_RATE_LIMITER?: { limit: typeof ipLimiter } }).LOYALTY_RATE_LIMITER = {
+      limit: ipLimiter,
+    };
+    expect((await credit(code, joined.token)).response.status).toBe(429);
+    expect(ipLimiter).toHaveBeenCalledWith({
+      key: expect.stringContaining(`loyalty:throttle:credit:ip:${alice.businessId}:`),
+    });
+    (env as unknown as Record<string, unknown>).LOYALTY_RATE_LIMITER = undefined;
+
     await env.TOKENS.put(`loyalty:throttle:code:${alice.businessId}:${joined.card.id}`, '20');
     const throttledCode = await publicApi(code, 'redemption', 'POST', { token: joined.token });
     expect(throttledCode.status).toBe(429);
 
-    // Turnstile enforced when secret is present.
-    (env as any).TURNSTILE_SECRET_KEY = 'turnstile-secret.test';
-    const siteverify = vi.fn(async (_url: string, init: RequestInit) => {
-      const params = new URLSearchParams(String(init.body ?? ''));
-      if (params.get('response') === 'good-token') {
-        return new Response(JSON.stringify({ success: true, action: 'loyalty_join' }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
+    // Turnstile enforced with the configured secret: missing/invalid tokens
+    // fail before or at Siteverify and credit requires the loyalty_credit action.
+    const siteverify = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const params = new URLSearchParams(String(init?.body ?? ''));
+      const token = params.get('response');
+      if (token === 'good-token' || token === 'join-ok') {
+        return jsonResponse({ success: true, action: 'loyalty_join' });
       }
-      return new Response(JSON.stringify({ success: false }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      if (token === 'credit-ok') {
+        return jsonResponse({ success: true, action: 'loyalty_credit' });
+      }
+      return jsonResponse({ success: false });
     });
     vi.stubGlobal('fetch', siteverify);
 
-    const blocked = await join(code, { phone: '27111222' });
+    const blocked = await join(code, { phone: '27111222', turnstileToken: undefined });
     expect(blocked.response.status).toBe(403);
     expect(blocked.body).toBeNull();
     const blockedBody = await readBody(blocked.response);
     expect(blockedBody.details).toEqual({ reason: 'turnstile' });
     expect(siteverify).not.toHaveBeenCalled();
 
-    const accepted = await join(code, { phone: '27111222', turnstileToken: 'good-token' });
-    expect(accepted.response.status).toBe(201);
+    const badToken = await join(code, { phone: '27111222', turnstileToken: 'bad-token' });
+    expect(badToken.response.status).toBe(403);
+    expect((await readBody(badToken.response)).details).toEqual({ reason: 'turnstile' });
     expect(siteverify).toHaveBeenCalledTimes(1);
 
-    // Credit enforces the loyalty_credit action.
-    const creditNoToken = await credit(code, joined.token);
+    const accepted = await join(code, { phone: '27111222', turnstileToken: 'good-token' });
+    expect(accepted.response.status).toBe(201);
+    expect(siteverify).toHaveBeenCalledTimes(2);
+
+    const creditNoToken = await credit(code, joined.token, { turnstileToken: undefined });
     expect(creditNoToken.response.status).toBe(403);
-    (env as any).TURNSTILE_SECRET_KEY = undefined;
+    expect(creditNoToken.error).toEqual({ reason: 'turnstile' });
+
+    const creditWrongAction = await credit(code, joined.token, { turnstileToken: 'good-token' });
+    expect(creditWrongAction.response.status).toBe(403);
+    expect(creditWrongAction.error).toEqual({ reason: 'turnstile' });
+
+    const creditOk = await credit(code, joined.token, { turnstileToken: 'credit-ok' });
+    expect(creditOk.response.status).toBe(200);
+
+    // Siteverify network failures fail closed too.
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new Error('network down');
+    }));
+    const networkFailure = await credit(code, joined.token, { turnstileToken: 'credit-ok' });
+    expect(networkFailure.response.status).toBe(403);
+    expect(networkFailure.error).toEqual({ reason: 'turnstile' });
   });
 });
 
@@ -978,9 +1469,14 @@ describe('loyalty reward lifecycle', () => {
     )[0].status;
     expect(pendingStatus).toBe('reward_ready');
 
-    const cancelled = await api(`/cards/${cardId}/cancel-reward`, 'POST', {
+    const staffDenied = await api(`/cards/${cardId}/cancel-reward`, 'POST', {
       reason: 'Geste commercial',
     }, staff.token);
+    expect(staffDenied.status).toBe(403);
+
+    const cancelled = await api(`/cards/${cardId}/cancel-reward`, 'POST', {
+      reason: 'Geste commercial',
+    }, manager.token);
     expect(cancelled.status).toBe(200);
     const cancelledBody = await readBody(cancelled);
     expect(cancelledBody.card).toMatchObject({
@@ -1113,11 +1609,18 @@ describe('loyalty manual card adjustments and KPIs', () => {
     const { code } = await setupPublic({ targetStamps: 3, creditLimit: 10 });
     const { token, cardId } = await joinAndCredit(code, 1);
 
-    const adjust = await api(`/cards/${cardId}/adjust`, 'POST', {
+    const staffDenied = await api(`/cards/${cardId}/adjust`, 'POST', {
       delta: 5,
       reason: 'Correction caisse',
       idempotencyKey: 'adj-key-1',
     }, staff.token);
+    expect(staffDenied.status).toBe(403);
+
+    const adjust = await api(`/cards/${cardId}/adjust`, 'POST', {
+      delta: 5,
+      reason: 'Correction caisse',
+      idempotencyKey: 'adj-key-1',
+    }, manager.token);
     expect(adjust.status).toBe(200);
     expect((await readBody(adjust)).card).toMatchObject({
       balance: 3,
@@ -1129,7 +1632,7 @@ describe('loyalty manual card adjustments and KPIs', () => {
       delta: 5,
       reason: 'Correction caisse',
       idempotencyKey: 'adj-key-1',
-    }, staff.token);
+    }, manager.token);
     expect(replay.status).toBe(200);
     expect((await readBody(replay)).replayed).toBe(true);
     const adjustEvents = db.query<any>(
@@ -1197,6 +1700,87 @@ describe('loyalty manual card adjustments and KPIs', () => {
     expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 0, reason: 'x' })).status).toBe(400);
     expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 1, reason: '' })).status).toBe(400);
     expect((await api(`/cards/${cardId}/adjust`, 'POST', { delta: 1, reason: 'x' }, bob.token)).status).toBe(404);
+  });
+
+  it('applies a deferred welcome stamp on the first positive staff adjustment', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ welcomeStamp: true, targetStamps: 3, creditLimit: 10 });
+    const joined = await joinOk(code, { phone: '22123456' });
+    expect(joined.card).toMatchObject({
+      balance: 0,
+      welcomeStampPending: true,
+    });
+
+    const adjust = await api(
+      `/cards/${joined.card.id}/adjust`,
+      'POST',
+      { delta: 1, reason: 'Ajustement caisse', idempotencyKey: 'welcome-adjust-1' },
+      manager.token,
+    );
+    expect(adjust.status).toBe(200);
+    expect((await readBody(adjust)).card).toMatchObject({
+      balance: 2,
+      lifetimeStamps: 2,
+      status: 'active',
+      welcomeStampPending: false,
+    });
+    const adjustEvent = db.query<any>(
+      `SELECT * FROM loyalty_events
+       WHERE business_id = ? AND card_id = ? AND type = 'adjust'`,
+      alice.businessId,
+      joined.card.id,
+    )[0];
+    expect(adjustEvent.delta).toBe(2);
+    expect(JSON.parse(adjustEvent.metadata)).toMatchObject({
+      balanceBefore: 0,
+      balanceAfter: 2,
+      requestedDelta: 1,
+      welcomeStampApplied: 1,
+    });
+    expect(
+      db.query<any>(
+        'SELECT welcome_stamp_pending FROM loyalty_cards WHERE id = ?',
+        joined.card.id,
+      )[0].welcome_stamp_pending,
+    ).toBe(0);
+
+    // Later adjustments never grant the welcome stamp again.
+    const second = await api(
+      `/cards/${joined.card.id}/adjust`,
+      'POST',
+      { delta: 1, reason: 'Retour', idempotencyKey: 'welcome-adjust-2' },
+      manager.token,
+    );
+    expect(second.status).toBe(200);
+    expect((await readBody(second)).card).toMatchObject({
+      balance: 3,
+      lifetimeStamps: 3,
+      welcomeStampPending: false,
+    });
+  });
+
+  it('blocks the manager who manually unlocked a reward from redeeming it themselves', async () => {
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10 });
+    const joined = await joinOk(code);
+    const adjust = await api(
+      `/cards/${joined.card.id}/adjust`,
+      'POST',
+      { delta: 2, reason: 'Geste commercial', idempotencyKey: 'unlock-self' },
+      manager.token,
+    );
+    expect(adjust.status).toBe(200);
+    const issued = await readBody(
+      await publicApi(code, 'redemption', 'POST', { token: joined.token }),
+    );
+    const self = await api('/redemptions/validate', 'POST', { code: issued.code }, manager.token);
+    expect(self.status).toBe(403);
+    expect((await readBody(self)).details).toEqual({ reason: 'self_redemption' });
+
+    // Another staff member can still validate the same reward code.
+    const validated = await api('/redemptions/validate', 'POST', { code: issued.code }, staff.token);
+    expect(validated.status).toBe(200);
+    expect((await readBody(validated)).card).toMatchObject({ balance: 0, status: 'active' });
   });
 
   it('rejects a positive adjustment when the program target was lowered below the current balance without mutating', async () => {
@@ -1694,6 +2278,7 @@ describe('loyalty WhatsApp outbox automation', () => {
     expect(rows.find((r) => r.last_error === 'do_not_contact')).toBeTruthy();
 
     // A third customer with consent: Meta auth failure is terminal, no retry.
+    vi.stubGlobal('fetch', defaultFetchMock);
     const third = await joinOk(code, { phone: '27123456', whatsappConsent: true });
     expect(third.created).toBe(true);
     const authMock = vi.fn(async () =>
@@ -1759,6 +2344,7 @@ describe('loyalty WhatsApp outbox automation', () => {
     expect(row.delivered_at).toBe(deliveredAt);
 
     // A queued welcome row for another customer gets suppressed on STOP.
+    vi.stubGlobal('fetch', defaultFetchMock);
     const other = await joinOk(code, { phone: '25123456', whatsappConsent: true, locale: 'fr' });
     const queuedBefore = db.query<any>(
       `SELECT status FROM loyalty_notification_outbox WHERE business_id = ? AND card_id = ?`,
@@ -1947,7 +2533,7 @@ describe('loyalty reconcile and retention integration', () => {
   });
 });
 
-describe('loyalty migration 0059 parity and additivity', () => {
+describe('loyalty migration 0059/0060 parity and additivity', () => {
   it('applies cleanly to a pre-0059 schema, preserves existing data and matches schema.sql DDL', () => {
     const nodeRequire = createRequire(import.meta.url);
     const { DatabaseSync } = nodeRequire('node:sqlite') as {
@@ -1964,8 +2550,10 @@ describe('loyalty migration 0059 parity and additivity', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const schemaPath = resolve(here, '../db/schema.sql');
     const migrationPath = resolve(here, '../../migrations/0059_loyalty.sql');
+    const hardeningPath = resolve(here, '../../migrations/0060_loyalty_antifraud.sql');
     const schemaSql = readFileSync(schemaPath, 'utf8');
     const migrationSql = readFileSync(migrationPath, 'utf8');
+    const hardeningSql = readFileSync(hardeningPath, 'utf8');
     const marker = '-- QR Loyalty';
     const markerIndex = schemaSql.indexOf(marker);
     expect(markerIndex).toBeGreaterThan(0);
@@ -1974,7 +2562,7 @@ describe('loyalty migration 0059 parity and additivity', () => {
     const migrated = new DatabaseSync(':memory:');
     migrated.exec(preLoyaltySchema);
     migrated.exec(migrationSql);
-    // Seed data before/around migration survives (additive).
+    // Seed data before 0060 so additive hardening is verified against rows.
     const now = new Date().toISOString();
     migrated
       .prepare(
@@ -1988,10 +2576,41 @@ describe('loyalty migration 0059 parity and additivity', () => {
          VALUES ('cust-1', 'biz-1', 'Amira', '+21622123456', ?, ?)`,
       )
       .run(now, now);
-    migrated.exec(migrationSql); // idempotent re-apply
+    migrated
+      .prepare(
+        `INSERT INTO loyalty_qr_codes (
+           id, business_id, public_code, label, location, active, scan_count,
+           join_count, created_at, updated_at
+         ) VALUES ('qr-1', 'biz-1', 'PUBLICCODE', 'Comptoir', 'Entrée', 1, 4, 2, ?, ?)`,
+      )
+      .run(now, now);
+    migrated
+      .prepare(
+        `INSERT INTO loyalty_cards (
+           id, business_id, customer_id, balance, lifetime_stamps, status,
+           credit_period_key, credit_period_count, created_at, updated_at
+         ) VALUES ('card-1', 'biz-1', 'cust-1', 2, 5, 'active', '2026-03-10', 1, ?, ?)`,
+      )
+      .run(now, now);
+
+    migrated.exec(hardeningSql);
+    // Existing data survives and new columns take safe defaults.
     expect(
       migrated.prepare('SELECT full_name FROM retention_customers WHERE id = ?').get('cust-1'),
     ).toMatchObject({ full_name: 'Amira' });
+    expect(
+      migrated
+        .prepare('SELECT latitude, longitude, radius_m, scan_count FROM loyalty_qr_codes WHERE id = ?')
+        .get('qr-1'),
+    ).toEqual({ latitude: null, longitude: null, radius_m: 150, scan_count: 4 });
+    expect(
+      migrated
+        .prepare(
+          'SELECT balance, lifetime_stamps, welcome_stamp_pending FROM loyalty_cards WHERE id = ?',
+        )
+        .get('card-1'),
+    ).toEqual({ balance: 2, lifetime_stamps: 5, welcome_stamp_pending: 0 });
+    migrated.exec(migrationSql); // idempotent re-apply of 0059
 
     const full = new DatabaseSync(':memory:');
     full.exec(schemaSql);
@@ -2014,9 +2633,11 @@ describe('loyalty migration 0059 parity and additivity', () => {
       .filter((row) => row.type === 'table')
       .map((row) => row.name) as string[];
     expect(tableNames).toEqual([
+      'loyalty_card_sessions',
       'loyalty_cards',
       'loyalty_events',
       'loyalty_notification_outbox',
+      'loyalty_otp_challenges',
       'loyalty_programs',
       'loyalty_qr_codes',
       'loyalty_redemptions',

@@ -66,6 +66,9 @@ export type QrCodeRow = {
   join_count: number;
   created_at: string;
   updated_at: string;
+  latitude: number | null;
+  longitude: number | null;
+  radius_m: number;
 };
 
 export type CardRow = {
@@ -84,6 +87,7 @@ export type CardRow = {
   joined_via_qr_id: string | null;
   created_at: string;
   updated_at: string;
+  welcome_stamp_pending: number;
 };
 
 export type EventRow = {
@@ -182,6 +186,9 @@ export type SerializedQrCode = {
   publicCode: string;
   label: string | null;
   location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusM: number;
   active: boolean;
   scanCount: number;
   joinCount: number;
@@ -203,6 +210,7 @@ export type SerializedCard = {
   lastScanAt: string | null;
   nextCreditAt: string | null;
   stampsRemaining: number;
+  welcomeStampPending: boolean;
   createdAt: string;
   updatedAt: string;
 };

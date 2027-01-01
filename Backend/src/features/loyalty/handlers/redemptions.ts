@@ -156,6 +156,29 @@ export async function handleRedemptionValidate(
   const program = await loadProgramRow(env, context.businessId);
   if (!program) throw new ApiError(404, 'Loyalty program not found.');
 
+  if (card.reward_unlocked_at) {
+    const selfUnlocked = await env.DB.prepare(
+      `SELECT id FROM loyalty_events
+       WHERE business_id = ? AND card_id = ? AND type = 'reward_issued'
+         AND source = 'manual' AND actor_user_id = ? AND created_at = ?
+       LIMIT 1`,
+    )
+      .bind(
+        context.businessId,
+        card.id,
+        context.user.id,
+        card.reward_unlocked_at,
+      )
+      .first<{ id: string }>();
+    if (selfUnlocked) {
+      throw new ApiError(
+        403,
+        'A reward unlocked by your own adjustment must be validated by another owner or manager.',
+        { reason: 'self_redemption' },
+      );
+    }
+  }
+
   const previousBalance = Number(card.balance);
   const localDate = formatLocalDate(now, context.timezone);
   const eventKey = `loyalty:redeem:${businessIdPrefix(context.businessId)}:${redemption.id}`;

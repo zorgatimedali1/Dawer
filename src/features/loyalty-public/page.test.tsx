@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LoyaltyPublicPage from '@/app/l/[code]/page';
-import { LOCALE_STORAGE_KEY, tokenStorageKey } from './storage';
-import type { LoyaltyCard, PublicLoyaltyConfig, PublicProgram } from './types';
+import { DEVICE_ID_STORAGE_KEY, LOCALE_STORAGE_KEY, tokenStorageKey } from './storage';
+import type { LoyaltyCard, PublicLoyaltyConfig, PublicProgram, PublicQr } from './types';
 
 const THEME = {
   key: 'classic',
@@ -38,7 +38,16 @@ const PROGRAM: PublicProgram = {
 };
 
 const BUSINESS = { name: 'Café Yasmine', logo: null };
-const QR = { publicCode: 'AB12CD', label: 'Comptoir', location: 'Tunis' };
+const QR: PublicQr = {
+  publicCode: 'AB12CD',
+  label: 'Comptoir',
+  location: 'Tunis',
+  latitude: null,
+  longitude: null,
+  radiusM: 150,
+};
+
+const QR_GEO: PublicQr = { ...QR, latitude: 36.8065, longitude: 10.1815, radiusM: 150 };
 
 const CONFIG: PublicLoyaltyConfig = {
   program: PROGRAM,
@@ -62,6 +71,7 @@ function makeCard(overrides: Partial<LoyaltyCard> = {}): LoyaltyCard {
     lastScanAt: null,
     nextCreditAt: null,
     stampsRemaining: 6,
+    welcomeStampPending: false,
     createdAt: '2026-12-01T10:00:00.000Z',
     updatedAt: '2026-12-01T10:00:00.000Z',
     ...overrides,
@@ -80,7 +90,27 @@ type RecordedRequest = {
   path: string;
   url: string;
   body: Record<string, unknown> | null;
+  headers: Record<string, string>;
 };
+
+function recordHeaders(input: HeadersInit | undefined): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (!input) return headers;
+  if (input instanceof Headers) {
+    input.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+    return headers;
+  }
+  if (Array.isArray(input)) {
+    for (const [key, value] of input) headers[key.toLowerCase()] = value;
+    return headers;
+  }
+  for (const [key, value] of Object.entries(input)) {
+    headers[key.toLowerCase()] = String(value);
+  }
+  return headers;
+}
 
 type Handler = (request: {
   method: string;
@@ -104,7 +134,13 @@ function installFetch(routes: Record<string, Handler>) {
         body = null;
       }
     }
-    requests.push({ method, path: url.pathname, url: urlString, body });
+    requests.push({
+      method,
+      path: url.pathname,
+      url: urlString,
+      body,
+      headers: recordHeaders(init?.headers),
+    });
     const key = `${method} ${url.pathname}`;
     const handler = routes[key];
     if (!handler) {
@@ -141,6 +177,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
   Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: undefined,
+  });
+  Object.defineProperty(window.navigator, 'geolocation', {
     configurable: true,
     value: undefined,
   });
@@ -221,6 +261,7 @@ describe('LoyaltyPublicPage', () => {
           {
             success: true,
             token: 'card-1.sig',
+            tokenExpiresAt: '2027-01-29T10:00:00.000Z',
             card: joinedCard,
             program: PROGRAM,
             business: BUSINESS,
@@ -252,6 +293,150 @@ describe('LoyaltyPublicPage', () => {
       whatsappConsent: false,
       locale: 'fr',
     });
+    const deviceId = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    expect(deviceId).toMatch(/^[A-Za-z0-9._:-]{4,160}$/);
+    expect(joinRequest?.headers['x-loyalty-device']).toBe(deviceId);
+  });
+
+  it('verifies an existing phone with an SMS code and then shows the card', async () => {
+    const joinedCard = makeCard({ balance: 3, stampsRemaining: 5 });
+    const { requests } = installFetch({
+      'GET /api/public/loyalty/AB12CD': configHandler,
+      'POST /api/public/loyalty/AB12CD/join': () =>
+        jsonResponse(
+          {
+            success: true,
+            otpRequired: true,
+            challengeId: 'challenge-12345678',
+            phoneMasked: '••••••78',
+            expiresAt: '2026-12-31T10:10:00.000Z',
+            purpose: 'consent',
+          },
+          202,
+        ),
+      'POST /api/public/loyalty/AB12CD/join/verify': ({ body }) => {
+        expect(body).toMatchObject({ challengeId: 'challenge-12345678', code: '123456' });
+        return jsonResponse(
+          {
+            success: true,
+            token: 'card-session-token',
+            tokenExpiresAt: '2027-01-30T10:00:00.000Z',
+            card: joinedCard,
+            program: PROGRAM,
+            business: BUSINESS,
+            qr: QR,
+            created: false,
+          },
+          200,
+        );
+      },
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: 'Obtenir ma carte' });
+    await user.type(screen.getByLabelText('Prénom'), 'Amine');
+    await user.type(screen.getByLabelText('Téléphone'), '22 345 678');
+    await user.click(screen.getByLabelText(/En continuant, vous acceptez/));
+    await user.click(screen.getByRole('button', { name: 'Obtenir ma carte' }));
+
+    expect(await screen.findByRole('heading', { name: 'Vérifiez votre numéro' })).toBeInTheDocument();
+    expect(screen.getByText(/Nous avons envoyé un code à 6 chiffres au ••••••78/)).toBeInTheDocument();
+    expect(screen.getByText(/Vérifiez ce numéro pour mettre à jour vos préférences/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Code de vérification'), '12');
+    await user.click(screen.getByRole('button', { name: 'Vérifier' }));
+    expect(await screen.findByText('Entrez le code à 6 chiffres reçu par SMS.')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Code de vérification'), '3456');
+    await user.click(screen.getByRole('button', { name: 'Vérifier' }));
+
+    expect(await screen.findByRole('heading', { name: 'Bonjour Amine' })).toBeInTheDocument();
+    expect(window.localStorage.getItem(tokenStorageKey('AB12CD'))).toBe('card-session-token');
+    expect(
+      requests.some((request) => request.path.endsWith('/join/verify')),
+    ).toBe(true);
+  });
+
+  it('shows a localized error when the OTP code is rejected', async () => {
+    installFetch({
+      'GET /api/public/loyalty/AB12CD': configHandler,
+      'POST /api/public/loyalty/AB12CD/join': () =>
+        jsonResponse(
+          {
+            success: true,
+            otpRequired: true,
+            challengeId: 'challenge-12345678',
+            phoneMasked: '••••••78',
+            expiresAt: '2026-12-31T10:10:00.000Z',
+            purpose: 'claim',
+          },
+          202,
+        ),
+      'POST /api/public/loyalty/AB12CD/join/verify': () =>
+        jsonResponse(
+          {
+            success: false,
+            message: 'Invalid or expired verification code.',
+            details: { reason: 'otp_invalid' },
+          },
+          400,
+        ),
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: 'Obtenir ma carte' });
+    await user.type(screen.getByLabelText('Prénom'), 'Amine');
+    await user.type(screen.getByLabelText('Téléphone'), '22345678');
+    await user.click(screen.getByLabelText(/En continuant, vous acceptez/));
+    await user.click(screen.getByRole('button', { name: 'Obtenir ma carte' }));
+
+    await screen.findByRole('heading', { name: 'Vérifiez votre numéro' });
+    await user.type(screen.getByLabelText('Code de vérification'), '000000');
+    await user.click(screen.getByRole('button', { name: 'Vérifier' }));
+
+    expect(await screen.findByText('Code de vérification invalide.')).toBeInTheDocument();
+    expect(window.localStorage.getItem(tokenStorageKey('AB12CD'))).toBeNull();
+  });
+
+  it('resends the verification code and lets the user edit their details', async () => {
+    let joinCalls = 0;
+    const { requests } = installFetch({
+      'GET /api/public/loyalty/AB12CD': configHandler,
+      'POST /api/public/loyalty/AB12CD/join': () => {
+        joinCalls += 1;
+        return jsonResponse(
+          {
+            success: true,
+            otpRequired: true,
+            challengeId: `challenge-1234567${joinCalls}`,
+            phoneMasked: '••••••78',
+            expiresAt: '2026-12-31T10:10:00.000Z',
+            purpose: 'claim',
+          },
+          202,
+        );
+      },
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('button', { name: 'Obtenir ma carte' });
+    await user.type(screen.getByLabelText('Prénom'), 'Amine');
+    await user.type(screen.getByLabelText('Téléphone'), '22345678');
+    await user.click(screen.getByLabelText(/En continuant, vous acceptez/));
+    await user.click(screen.getByRole('button', { name: 'Obtenir ma carte' }));
+
+    await screen.findByRole('heading', { name: 'Vérifiez votre numéro' });
+    await user.click(screen.getByRole('button', { name: 'Renvoyer le code' }));
+    expect(await screen.findByText('Un nouveau code a été envoyé.')).toBeInTheDocument();
+    expect(joinCalls).toBe(2);
+
+    await user.click(screen.getByRole('button', { name: 'Modifier mes informations' }));
+    expect(await screen.findByRole('button', { name: 'Obtenir ma carte' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Prénom')).toHaveValue('Amine');
+    expect(requests.filter((request) => request.path.endsWith('/join'))).toHaveLength(2);
   });
 
   it('rejects an unavailable phone on join with a localized message', async () => {
@@ -396,6 +581,151 @@ describe('LoyaltyPublicPage', () => {
     const creditRequest = requests.find((request) => request.path.endsWith('/credit'));
     expect(creditRequest?.body).toMatchObject({ token: 'tok' });
     expect(creditRequest?.body?.requestId).toMatch(/^[A-Za-z0-9_-]{8,120}$/);
+  });
+
+  it('requires and submits browser coordinates when the QR venue has a geofence', async () => {
+    window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
+    Object.defineProperty(window.navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (
+          success: (position: { coords: { latitude: number; longitude: number } }) => void,
+        ) => success({ coords: { latitude: 36.8066, longitude: 10.1816 } }),
+      },
+    });
+    const before = makeCard({ balance: 2, stampsRemaining: 6, lifetimeStamps: 2 });
+    const after = makeCard({ balance: 3, stampsRemaining: 5, lifetimeStamps: 3 });
+    const { requests } = installFetch({
+      'GET /api/public/loyalty/AB12CD': () =>
+        jsonResponse({ success: true, ...CONFIG, qr: QR_GEO }),
+      'GET /api/public/loyalty/AB12CD/card': () =>
+        jsonResponse({
+          success: true,
+          card: before,
+          program: PROGRAM,
+          business: BUSINESS,
+          qr: QR_GEO,
+          turnstileSiteKey: null,
+        }),
+      'POST /api/public/loyalty/AB12CD/credit': () =>
+        jsonResponse({ success: true, card: after, rewardUnlocked: false, replayed: false }),
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('heading', { name: 'Bonjour Amine' });
+    expect(
+      screen.getByText('Votre position est vérifiée pour ajouter un tampon sur place.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ajouter un tampon' }));
+
+    expect(await screen.findByText('3 / 8 tampons')).toBeInTheDocument();
+    const creditRequest = requests.find((request) => request.path.endsWith('/credit'));
+    expect(creditRequest?.body).toMatchObject({
+      token: 'tok',
+      latitude: 36.8066,
+      longitude: 10.1816,
+    });
+  });
+
+  it('blocks earning with a localized message when geolocation is unavailable', async () => {
+    window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
+    Object.defineProperty(window.navigator, 'geolocation', {
+      configurable: true,
+      value: undefined,
+    });
+    const { requests } = installFetch({
+      'GET /api/public/loyalty/AB12CD': () =>
+        jsonResponse({ success: true, ...CONFIG, qr: QR_GEO }),
+      'GET /api/public/loyalty/AB12CD/card': () =>
+        jsonResponse({
+          success: true,
+          card: makeCard(),
+          program: PROGRAM,
+          business: BUSINESS,
+          qr: QR_GEO,
+          turnstileSiteKey: null,
+        }),
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('heading', { name: 'Bonjour Amine' });
+    await user.click(screen.getByRole('button', { name: 'Ajouter un tampon' }));
+
+    expect(
+      await screen.findByText(
+        'Activez la localisation de votre appareil pour ajouter un tampon depuis le commerce.',
+      ),
+    ).toBeInTheDocument();
+    expect(requests.some((request) => request.path.endsWith('/credit'))).toBe(false);
+  });
+
+  it('shows the geofence-outside message when the server rejects the location', async () => {
+    window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
+    Object.defineProperty(window.navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (
+          success: (position: { coords: { latitude: number; longitude: number } }) => void,
+        ) => success({ coords: { latitude: 36.8, longitude: 10.1 } }),
+      },
+    });
+    installFetch({
+      'GET /api/public/loyalty/AB12CD': () =>
+        jsonResponse({ success: true, ...CONFIG, qr: QR_GEO }),
+      'GET /api/public/loyalty/AB12CD/card': () =>
+        jsonResponse({
+          success: true,
+          card: makeCard(),
+          program: PROGRAM,
+          business: BUSINESS,
+          qr: QR_GEO,
+          turnstileSiteKey: null,
+        }),
+      'POST /api/public/loyalty/AB12CD/credit': () =>
+        jsonResponse(
+          {
+            success: false,
+            message: 'You need to be at the venue to add a stamp.',
+            details: { reason: 'geofence_outside', radiusM: 150 },
+          },
+          403,
+        ),
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('heading', { name: 'Bonjour Amine' });
+    await user.click(screen.getByRole('button', { name: 'Ajouter un tampon' }));
+
+    expect(
+      await screen.findByText('Vous devez être sur place chez le commerçant pour ajouter un tampon.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows a notice while the welcome stamp is pending verification', async () => {
+    window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
+    installFetch({
+      'GET /api/public/loyalty/AB12CD': configHandler,
+      'GET /api/public/loyalty/AB12CD/card': () =>
+        jsonResponse({
+          success: true,
+          card: makeCard({ balance: 0, stampsRemaining: 8, lifetimeStamps: 0, welcomeStampPending: true }),
+          program: PROGRAM,
+          business: BUSINESS,
+          qr: QR,
+          turnstileSiteKey: null,
+        }),
+    });
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: 'Bonjour Amine' })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Votre tampon de bienvenue sera ajouté lors de votre prochaine visite ou après vérification de votre numéro.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows the period-limit notice and disables earning on a period_limit 409', async () => {

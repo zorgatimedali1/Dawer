@@ -409,6 +409,7 @@ export default function LoyaltyPublicPage() {
               card={card}
               program={config.program}
               business={config.business}
+              qr={config.qr}
               turnstileSiteKey={config.turnstileSiteKey}
               locale={locale}
               t={t}

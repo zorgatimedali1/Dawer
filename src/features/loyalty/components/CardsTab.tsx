@@ -35,6 +35,7 @@ const PAGE_SIZE = 25;
 
 export interface CardsTabProps {
   canManage: boolean;
+  canAdjustCards: boolean;
   copy: LoyaltyCopy;
   locale: UiLocale;
   toast: (item: Omit<ToastItem, 'id'>) => void;
@@ -47,7 +48,14 @@ function cardTone(status: CardStatus): BadgeTone {
   return 'neutral';
 }
 
-export function CardsTab({ canManage, copy, locale, toast, refreshToken }: CardsTabProps) {
+export function CardsTab({
+  canManage,
+  canAdjustCards,
+  copy,
+  locale,
+  toast,
+  refreshToken,
+}: CardsTabProps) {
   const baseId = useId();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -336,6 +344,7 @@ export function CardsTab({ canManage, copy, locale, toast, refreshToken }: Cards
             cardId={detailCardId}
             onClose={() => setDetailCardId(null)}
             onCardUpdated={handleCardUpdated}
+            canAdjustCards={canAdjustCards}
             copy={copy}
             locale={locale}
             toast={toast}

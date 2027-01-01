@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Env } from '../../../types';
 import { writeAuditLog } from '../../../lib/tenant';
 import type { LoyaltyTenantContext } from '../http/context';
+import { requireCardManager } from '../http/context';
 import { ApiError, ok, parseLimit, parseWithSchema, readJsonBody } from '../http/response';
 import {
   firstNameOf,
@@ -213,6 +214,7 @@ export async function handleCardAdjust(
   context: LoyaltyTenantContext,
   cardId: string,
 ): Promise<Response> {
+  requireCardManager(context);
   const input = parseWithSchema(adjustSchema, await readJsonBody(request));
   const idempotencyKey = input.idempotencyKey ?? crypto.randomUUID();
   const eventKey = `loyalty:adjust:${context.businessId}:${cardId}:${idempotencyKey}`;
@@ -285,6 +287,7 @@ export async function handleCardAdjust(
   let applied = 0;
   let rewardUnlocked = false;
   let beforeBalance = Number(card.balance);
+  let welcomeStampApplied = 0;
   let finalCard: CardRow | null = null;
 
   try {
@@ -298,12 +301,16 @@ export async function handleCardAdjust(
         }
       }
       const balanceBefore = Number(card.balance);
+      const pendingWelcome = Number(card.welcome_stamp_pending ?? 0) === 1;
       let balanceAfter: number;
+      welcomeStampApplied = 0;
       if (input.delta > 0) {
         if (balanceBefore >= target) {
           throw new ApiError(409, 'The card is already at the maximum stamp balance.');
         }
-        applied = Math.min(input.delta, target - balanceBefore);
+        const requested = input.delta + (pendingWelcome ? 1 : 0);
+        applied = Math.min(requested, target - balanceBefore);
+        if (pendingWelcome) welcomeStampApplied = 1;
         balanceAfter = balanceBefore + applied;
         rewardUnlocked = balanceAfter >= target;
       } else {
@@ -320,22 +327,27 @@ export async function handleCardAdjust(
       const expiresAt = rewardUnlocked
         ? addUtcDaysToIso(now.getTime(), Number(program.reward_expiry_days))
         : null;
+      const nextPendingWelcome = input.delta > 0 ? 0 : pendingWelcome ? 1 : 0;
       const result = await env.DB.prepare(
         `UPDATE loyalty_cards
          SET balance = ?, lifetime_stamps = lifetime_stamps + ?, status = ?,
-             reward_unlocked_at = ?, reward_expires_at = ?, updated_at = ?
-         WHERE id = ? AND business_id = ? AND status = 'active' AND balance = ?`,
+             welcome_stamp_pending = ?, reward_unlocked_at = ?, reward_expires_at = ?,
+             updated_at = ?
+         WHERE id = ? AND business_id = ? AND status = 'active' AND balance = ?
+           AND welcome_stamp_pending = ?`,
       )
         .bind(
           balanceAfter,
           applied > 0 ? applied : 0,
           nextStatus,
+          nextPendingWelcome,
           unlockedAt,
           expiresAt,
           nowIso,
           cardId,
           context.businessId,
           balanceBefore,
+          pendingWelcome ? 1 : 0,
         )
         .run();
       if (Number(result.meta?.changes ?? 0) > 0) {
@@ -359,6 +371,7 @@ export async function handleCardAdjust(
           balanceBefore: beforeBalance,
           balanceAfter: Number(finalCard.balance),
           requestedDelta: input.delta,
+          welcomeStampApplied,
         }),
         adjustEventId,
         context.businessId,
@@ -422,6 +435,7 @@ export async function handleCardAdjust(
       reason: input.reason,
       rewardUnlocked,
       balanceAfter: Number(finalCard.balance),
+      welcomeStampApplied,
       eventId: adjustEventId,
     },
   });
@@ -435,6 +449,7 @@ export async function handleCardCancelReward(
   context: LoyaltyTenantContext,
   cardId: string,
 ): Promise<Response> {
+  requireCardManager(context);
   const input = parseWithSchema(cancelRewardSchema, await readJsonBody(request, { allowEmpty: true }));
   let card = await loadCardById(env, context.businessId, cardId);
   const program = await loadProgramRow(env, context.businessId);

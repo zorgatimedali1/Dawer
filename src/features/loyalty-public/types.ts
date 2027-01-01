@@ -48,7 +48,12 @@ export interface PublicQr {
   publicCode: string;
   label: string | null;
   location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusM: number;
 }
+
+export type JoinOtpPurpose = 'claim' | 'consent' | 'new_device';
 
 export interface PublicLoyaltyConfig {
   program: PublicProgram;
@@ -71,17 +76,34 @@ export interface LoyaltyCard {
   lastScanAt: string | null;
   nextCreditAt: string | null;
   stampsRemaining: number;
+  welcomeStampPending?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface JoinResponse {
   token: string;
+  tokenExpiresAt: string;
   card: LoyaltyCard;
   program: PublicProgram;
   business: PublicBusiness;
   qr: PublicQr;
   created: boolean;
+}
+
+export interface JoinOtpRequiredResponse {
+  otpRequired: true;
+  challengeId: string;
+  phoneMasked: string;
+  expiresAt: string;
+  purpose: JoinOtpPurpose;
+}
+
+export type JoinResult = JoinResponse | JoinOtpRequiredResponse;
+
+export interface VerifyJoinInput {
+  challengeId: string;
+  code: string;
 }
 
 export interface CardResponse {
@@ -130,6 +152,8 @@ export interface CreditInput {
   token: string;
   requestId: string;
   turnstileToken?: string;
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface LoyaltyApiErrorPayload {

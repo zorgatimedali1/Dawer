@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Env } from '../../../types';
 import { writeAuditLog } from '../../../lib/tenant';
 import type { LoyaltyTenantContext } from '../http/context';
-import { requireOwner } from '../http/context';
+import { canManageCards, requireOwner } from '../http/context';
 import { ApiError, ok, parseWithSchema, readJsonBody } from '../http/response';
 import { loadProgramRow } from '../data/provisioning';
 import { serializeProgram } from '../data/serialize';
@@ -62,7 +62,7 @@ export async function handleProgramGet(env: Env, context: LoyaltyTenantContext):
       name: row.name,
       active: Number(row.active) === 1,
     })),
-    permissions: { canManage: context.isOwner },
+    permissions: { canManage: context.isOwner, canAdjustCards: canManageCards(context) },
   });
 }
 

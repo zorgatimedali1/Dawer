@@ -93,8 +93,19 @@ export async function loadLoyaltyTenantContext(
   };
 }
 
+export function canManageCards(context: LoyaltyTenantContext): boolean {
+  const role = String(context.role ?? '').toUpperCase();
+  return role === 'OWNER' || role === 'MANAGER';
+}
+
 export function requireOwner(context: LoyaltyTenantContext): void {
   if (!context.isOwner) {
     throw new ApiError(403, 'Only the business owner can perform this action.');
+  }
+}
+
+export function requireCardManager(context: LoyaltyTenantContext): void {
+  if (!canManageCards(context)) {
+    throw new ApiError(403, 'Only the business owner or a manager can perform this action.');
   }
 }

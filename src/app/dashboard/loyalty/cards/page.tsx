@@ -19,6 +19,7 @@ export default function LoyaltyCardsPage() {
         {data ? (
           <CardsTab
             canManage={data.permissions.canManage}
+            canAdjustCards={data.permissions.canAdjustCards}
             copy={copy}
             locale={locale}
             toast={toast}

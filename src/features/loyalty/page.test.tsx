@@ -57,7 +57,7 @@ const PROGRAM_RESPONSE: ProgramResponse = {
   program: PROGRAM,
   business: { name: 'Salon Yasmine', logo: null, timezone: 'Africa/Tunis' },
   services: [{ id: 'svc-1', name: 'Gel Nails', active: true }],
-  permissions: { canManage: true },
+  permissions: { canManage: true, canAdjustCards: true },
 };
 
 const DESIGN: DesignData = {
@@ -463,7 +463,7 @@ describe('Loyalty workspace', () => {
         jsonResponse({
           success: true,
           ...PROGRAM_RESPONSE,
-          permissions: { canManage: false },
+          permissions: { canManage: false, canAdjustCards: false },
         }),
     });
     renderLoyalty('/dashboard/loyalty/settings');
@@ -480,7 +480,7 @@ describe('Loyalty workspace', () => {
         jsonResponse({
           success: true,
           ...PROGRAM_RESPONSE,
-          permissions: { canManage: false },
+          permissions: { canManage: false, canAdjustCards: false },
         }),
     });
     renderLoyalty('/dashboard/loyalty/templates');
@@ -507,5 +507,79 @@ describe('Loyalty workspace', () => {
     expect(await screen.findByText('Scans QR')).toBeInTheDocument();
     expect(screen.getByText('Taux de rédemption')).toBeInTheDocument();
     expect(screen.getByText('83%')).toBeInTheDocument();
+  });
+
+  it('hides stamp adjustments and reward cancellation from staff without card management rights', async () => {
+    installFetch({
+      'GET /api/loyalty/program': () =>
+        jsonResponse({
+          success: true,
+          ...PROGRAM_RESPONSE,
+          permissions: { canManage: false, canAdjustCards: false },
+        }),
+      'GET /api/loyalty/cards/card-1': () =>
+        jsonResponse({
+          success: true,
+          card: CARD,
+          events: [],
+          redemptions: [],
+        }),
+    });
+    renderLoyalty('/dashboard/loyalty/cards');
+    const user = userEvent.setup();
+
+    const detailButton = await screen.findByRole('button', { name: 'Voir la carte de Amine' });
+    await user.click(detailButton);
+
+    await screen.findByText('Historique des événements');
+    expect(screen.queryByText('Ajuster les tampons')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Annuler la récompense' })).not.toBeInTheDocument();
+  });
+
+  it('shows stamp adjustments and reward cancellation to owners and managers', async () => {
+    installFetch({
+      'GET /api/loyalty/cards/card-1': () =>
+        jsonResponse({
+          success: true,
+          card: CARD,
+          events: [],
+          redemptions: [],
+        }),
+    });
+    renderLoyalty('/dashboard/loyalty/cards');
+    const user = userEvent.setup();
+
+    const detailButton = await screen.findByRole('button', { name: 'Voir la carte de Amine' });
+    await user.click(detailButton);
+
+    expect(await screen.findByText('Ajuster les tampons')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Annuler la récompense' })).toBeInTheDocument();
+  });
+
+  it('explains self-redemption refusal when validating a reward unlocked by the same user', async () => {
+    installFetch({
+      'POST /api/loyalty/redemptions/validate': () =>
+        jsonResponse(
+          {
+            success: false,
+            message:
+              'A reward unlocked by your own adjustment must be validated by another owner or manager.',
+            details: { reason: 'self_redemption' },
+          },
+          403,
+        ),
+    });
+    renderLoyalty('/dashboard/loyalty/rewards');
+    const user = userEvent.setup();
+
+    await screen.findByText('Codes en attente');
+    await user.type(screen.getByLabelText(/Code de récompense/), 'AB12CD34');
+    await user.click(screen.getByRole('button', { name: /Valider le code/ }));
+
+    expect(
+      await screen.findByText(
+        'Cette récompense a été débloquée par votre propre ajustement : un autre propriétaire ou manager doit la valider.',
+      ),
+    ).toBeInTheDocument();
   });
 });

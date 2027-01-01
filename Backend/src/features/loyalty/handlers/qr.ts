@@ -8,14 +8,24 @@ import { serializeQrCode } from '../data/serialize';
 import { generateRedemptionCode } from '../domain/token';
 import type { QrCodeRow } from '../data/types';
 
+const latitudeSchema = z.number().finite().min(-90).max(90);
+const longitudeSchema = z.number().finite().min(-180).max(180);
+const radiusSchema = z.number().int().min(30).max(5000);
+
 const qrCreateSchema = z.object({
   label: z.string().trim().max(80).nullable().optional(),
   location: z.string().trim().max(120).nullable().optional(),
+  latitude: latitudeSchema.nullable().optional(),
+  longitude: longitudeSchema.nullable().optional(),
+  radiusM: radiusSchema.optional(),
 });
 
 const qrPatchSchema = z.object({
   label: z.string().trim().max(80).nullable().optional(),
   location: z.string().trim().max(120).nullable().optional(),
+  latitude: latitudeSchema.nullable().optional(),
+  longitude: longitudeSchema.nullable().optional(),
+  radiusM: radiusSchema.optional(),
   active: z.boolean().optional(),
 });
 
@@ -23,6 +33,18 @@ function normalizeNullable(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeCoordinate(value: number | null | undefined): number | null {
+  return value === null || value === undefined ? null : value;
+}
+
+function assertVenuePair(latitude: number | null, longitude: number | null): void {
+  if ((latitude === null) !== (longitude === null)) {
+    throw new ApiError(400, 'Provide both latitude and longitude for the venue.', {
+      field: 'latitude',
+    });
+  }
 }
 
 async function loadQr(env: Env, businessId: string, id: string): Promise<QrCodeRow | null> {
@@ -49,6 +71,10 @@ export async function handleQrCreate(
 ): Promise<Response> {
   requireOwner(context);
   const input = parseWithSchema(qrCreateSchema, await readJsonBody(request, { allowEmpty: true }));
+  const latitude = normalizeCoordinate(input.latitude);
+  const longitude = normalizeCoordinate(input.longitude);
+  assertVenuePair(latitude, longitude);
+  const radiusM = input.radiusM ?? 150;
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
 
@@ -66,9 +92,9 @@ export async function handleQrCreate(
 
   await env.DB.prepare(
     `INSERT INTO loyalty_qr_codes (
-       id, business_id, public_code, label, location, active, scan_count, join_count,
-       created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`,
+       id, business_id, public_code, label, location, latitude, longitude, radius_m,
+       active, scan_count, join_count, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`,
   )
     .bind(
       id,
@@ -76,6 +102,9 @@ export async function handleQrCreate(
       publicCode,
       normalizeNullable(input.label),
       normalizeNullable(input.location),
+      latitude,
+      longitude,
+      radiusM,
       now,
       now,
     )
@@ -87,7 +116,14 @@ export async function handleQrCreate(
     action: 'loyalty.qr.created',
     entityType: 'loyalty_qr_code',
     entityId: id,
-    metadata: { publicCode, label: input.label ?? null, location: input.location ?? null },
+    metadata: {
+      publicCode,
+      label: input.label ?? null,
+      location: input.location ?? null,
+      latitude,
+      longitude,
+      radiusM,
+    },
   });
 
   const saved = await loadQr(env, context.businessId, id);
@@ -117,6 +153,21 @@ export async function handleQrPatch(
   if (input.location !== undefined) {
     updates.push('location = ?');
     params.push(normalizeNullable(input.location));
+  }
+  const nextLatitude =
+    input.latitude !== undefined ? normalizeCoordinate(input.latitude) : existing.latitude ?? null;
+  const nextLongitude =
+    input.longitude !== undefined
+      ? normalizeCoordinate(input.longitude)
+      : existing.longitude ?? null;
+  if (input.latitude !== undefined || input.longitude !== undefined) {
+    assertVenuePair(nextLatitude, nextLongitude);
+    updates.push('latitude = ?', 'longitude = ?');
+    params.push(nextLatitude, nextLongitude);
+  }
+  if (input.radiusM !== undefined) {
+    updates.push('radius_m = ?');
+    params.push(input.radiusM);
   }
   if (input.active !== undefined) {
     updates.push('active = ?');

@@ -95,6 +95,10 @@ export function serializeQrCode(row: QrCodeRow): SerializedQrCode {
     publicCode: row.public_code,
     label: row.label,
     location: row.location,
+    latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
+    longitude:
+      row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
+    radiusM: Number(row.radius_m ?? 150),
     active: Number(row.active) === 1,
     scanCount: Number(row.scan_count),
     joinCount: Number(row.join_count),
@@ -140,6 +144,7 @@ export function serializeCard(
     lastScanAt: row.last_scan_at,
     nextCreditAt,
     stampsRemaining: Math.max(0, target - balance),
+    welcomeStampPending: Number(row.welcome_stamp_pending ?? 0) === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -33,6 +33,7 @@ export interface LoyaltyServiceOption {
 
 export interface Permissions {
   canManage: boolean;
+  canAdjustCards: boolean;
 }
 
 export interface LoyaltyProgram {

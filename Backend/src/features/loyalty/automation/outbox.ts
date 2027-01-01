@@ -15,7 +15,6 @@ import {
   type LoyaltyTemplateKey,
 } from '../data/provisioning';
 import type { Locale, NotificationKind, OutboxRow } from '../data/types';
-import { mintCardToken } from '../domain/token';
 import { firstNameOf } from '../data/serialize';
 
 export type LoyaltyAutomationReport = {
@@ -197,8 +196,9 @@ async function resolveCardUrl(env: Env, row: DueOutboxRow): Promise<string> {
     .bind(row.business_id)
     .first<{ public_code: string }>();
   if (!qr) return origin;
-  const token = await mintCardToken(env, row.business_id, row.card_id);
-  return `${origin}/l/${qr.public_code}?card=${encodeURIComponent(token)}`;
+  // Never embed a permanent bearer credential in messages: the customer
+  // signs in on the QR landing with SMS verification when needed.
+  return `${origin}/l/${qr.public_code}`;
 }
 
 export async function runLoyaltyNotifications(
