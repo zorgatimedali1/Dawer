@@ -316,6 +316,9 @@ export const landing = {
   featureAutomationTitle: 'Automatisation des récompenses',
   featureAutomationBody:
     'Distribuez coupons, prix et incitations via des règles gérées par votre backend, fiables et conformes.',
+  featureLoyaltyTitle: 'Carte de fidélité QR',
+  featureLoyaltyBody:
+    'Fidélisez vos clients avec une carte à tampons scannée par QR code : tampon automatique sur place, protection anti-fraude et validation des récompenses en un geste.',
   howItWorks: 'Comment ça marche',
   workflowTitle: 'De l’idée de campagne au client fidèle en quelques étapes.',
   stepWorkspace: 'Créez un espace marchand',

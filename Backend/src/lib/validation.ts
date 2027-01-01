@@ -477,6 +477,7 @@ export const adminFeatureAccessSchema = z
     smsEnabled: z.boolean().optional(),
     wheelDesignEnabled: z.boolean().optional(),
     rewardsEnabled: z.boolean().optional(),
+    loyaltyEnabled: z.boolean().optional(),
     reason: z.string().trim().min(3).max(500).optional(),
   })
   .refine(
@@ -485,10 +486,11 @@ export const adminFeatureAccessSchema = z
       value.emailEnabled !== undefined ||
       value.smsEnabled !== undefined ||
       value.wheelDesignEnabled !== undefined ||
-      value.rewardsEnabled !== undefined,
+      value.rewardsEnabled !== undefined ||
+      value.loyaltyEnabled !== undefined,
     {
       message:
-        'Provide whatsappEnabled, emailEnabled, smsEnabled, wheelDesignEnabled and/or rewardsEnabled.',
+        'Provide whatsappEnabled, emailEnabled, smsEnabled, wheelDesignEnabled, rewardsEnabled and/or loyaltyEnabled.',
     },
   );
 
@@ -502,6 +504,7 @@ export const platformFeatureSchema = z
     smsEnabled: z.boolean().optional(),
     wheelDesignEnabled: z.boolean().optional(),
     rewardsEnabled: z.boolean().optional(),
+    loyaltyEnabled: z.boolean().optional(),
   })
   .refine(
     (value) =>
@@ -509,10 +512,11 @@ export const platformFeatureSchema = z
       value.emailEnabled !== undefined ||
       value.smsEnabled !== undefined ||
       value.wheelDesignEnabled !== undefined ||
-      value.rewardsEnabled !== undefined,
+      value.rewardsEnabled !== undefined ||
+      value.loyaltyEnabled !== undefined,
     {
       message:
-        'Provide whatsappEnabled, emailEnabled, smsEnabled, wheelDesignEnabled and/or rewardsEnabled.',
+        'Provide whatsappEnabled, emailEnabled, smsEnabled, wheelDesignEnabled, rewardsEnabled and/or loyaltyEnabled.',
     },
   );
 

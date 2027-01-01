@@ -121,6 +121,7 @@ type PublicQrLookupRow = {
   active: number;
   business_name: string;
   business_logo: string | null;
+  business_loyalty_enabled: number;
   business_timezone: string | null;
   settings_timezone: string | null;
   default_locale: string | null;
@@ -148,7 +149,8 @@ async function loadPublicContext(env: Env, rawCode: string): Promise<PublicConte
   const row = await env.DB.prepare(
     `SELECT q.id, q.business_id, q.public_code, q.label, q.location,
             q.latitude, q.longitude, q.radius_m, q.active,
-            b.name AS business_name, b.logo AS business_logo, b.timezone AS business_timezone,
+            b.name AS business_name, b.logo AS business_logo,
+            b.loyalty_enabled AS business_loyalty_enabled, b.timezone AS business_timezone,
             s.timezone AS settings_timezone, s.default_locale AS default_locale,
             s.post_visit_quiet_days AS post_visit_quiet_days,
             s.overdue_grace_days AS overdue_grace_days
@@ -160,6 +162,11 @@ async function loadPublicContext(env: Env, rawCode: string): Promise<PublicConte
     .bind(publicCode)
     .first<PublicQrLookupRow>();
   if (!row || Number(row.active) !== 1) return null;
+  if (Number(row.business_loyalty_enabled) !== 1) {
+    throw new ApiError(404, 'Loyalty program is currently unavailable.', {
+      code: 'loyalty_disabled',
+    });
+  }
   const program = await loadProgramRow(env, row.business_id);
   if (!program || Number(program.active) !== 1) return null;
   const timezone = resolveBusinessTimezone(row.business_timezone, row.settings_timezone);

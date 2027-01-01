@@ -298,6 +298,10 @@ function DashboardChrome() {
     return <Navigate to="/dashboard/overview" replace />;
   }
 
+  if (isLoyaltyPath(pathname) && features && !features.loyaltyEnabled) {
+    return <Navigate to="/dashboard/overview" replace />;
+  }
+
   const sidebar = (
     <div className="flex h-full flex-col bg-surface">
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-line px-5">

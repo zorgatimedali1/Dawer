@@ -2533,7 +2533,53 @@ describe('loyalty reconcile and retention integration', () => {
   });
 });
 
-describe('loyalty migration 0059/0060 parity and additivity', () => {
+describe('loyalty operator feature switch', () => {
+  it('blocks authenticated and public loyalty routes when the business switch is off', async () => {
+    const { code } = await setupPublic();
+
+    db.prepare('UPDATE businesses SET loyalty_enabled = 0 WHERE id = ?')
+      .bind(alice.businessId)
+      .run();
+
+    const blocked = await api('/program', 'GET');
+    expect(blocked.status).toBe(403);
+    expectNoStore(blocked);
+    const blockedBody = await readBody(blocked);
+    expect(blockedBody.message).toContain('disabled by the platform administrator');
+    expect(blockedBody.details).toMatchObject({ code: 'loyalty_disabled' });
+
+    const blockedMutation = await api('/program', 'PUT', {
+      name: 'Carte Cafe',
+      targetStamps: 3,
+      creditLimit: 10,
+      creditPeriod: 'day',
+      rewardTitle: 'Un cafe offert',
+      rewardDescription: 'Un cafe gratuit.',
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 10,
+    });
+    expect(blockedMutation.status).toBe(403);
+
+    const publicConfig = await publicApi(code, null);
+    expect(publicConfig.status).toBe(404);
+    expectNoStore(publicConfig);
+    expect((await readBody(publicConfig)).details).toMatchObject({ code: 'loyalty_disabled' });
+
+    const publicJoin = await join(code);
+    expect(publicJoin.response.status).toBe(404);
+
+    db.prepare('UPDATE businesses SET loyalty_enabled = 1 WHERE id = ?')
+      .bind(alice.businessId)
+      .run();
+
+    const restored = await api('/program', 'GET');
+    expect(restored.status).toBe(200);
+    const restoredPublic = await publicApi(code, null);
+    expect(restoredPublic.status).toBe(200);
+  });
+});
+
+describe('loyalty migration 0059/0060/0061 parity and additivity', () => {
   it('applies cleanly to a pre-0059 schema, preserves existing data and matches schema.sql DDL', () => {
     const nodeRequire = createRequire(import.meta.url);
     const { DatabaseSync } = nodeRequire('node:sqlite') as {
@@ -2551,13 +2597,19 @@ describe('loyalty migration 0059/0060 parity and additivity', () => {
     const schemaPath = resolve(here, '../db/schema.sql');
     const migrationPath = resolve(here, '../../migrations/0059_loyalty.sql');
     const hardeningPath = resolve(here, '../../migrations/0060_loyalty_antifraud.sql');
+    const featurePath = resolve(here, '../../migrations/0061_loyalty_feature.sql');
     const schemaSql = readFileSync(schemaPath, 'utf8');
     const migrationSql = readFileSync(migrationPath, 'utf8');
     const hardeningSql = readFileSync(hardeningPath, 'utf8');
+    const featureSql = readFileSync(featurePath, 'utf8');
     const marker = '-- QR Loyalty';
     const markerIndex = schemaSql.indexOf(marker);
     expect(markerIndex).toBeGreaterThan(0);
-    const preLoyaltySchema = schemaSql.slice(0, markerIndex);
+    // Schema.sql already carries the 0061 column: strip it so the migration
+    // is exercised against the pre-0061 businesses table.
+    const preLoyaltySchema = schemaSql
+      .slice(0, markerIndex)
+      .replace(/,\r?\n\s*loyalty_enabled INTEGER NOT NULL DEFAULT 1/, '');
 
     const migrated = new DatabaseSync(':memory:');
     migrated.exec(preLoyaltySchema);
@@ -2594,7 +2646,18 @@ describe('loyalty migration 0059/0060 parity and additivity', () => {
       .run(now, now);
 
     migrated.exec(hardeningSql);
+    migrated.exec(featureSql);
     // Existing data survives and new columns take safe defaults.
+    expect(
+      migrated
+        .prepare('SELECT loyalty_enabled FROM businesses WHERE id = ?')
+        .get('biz-1'),
+    ).toEqual({ loyalty_enabled: 1 });
+    expect(
+      migrated
+        .prepare(`SELECT value FROM platform_settings WHERE key = 'loyalty_enabled'`)
+        .get(),
+    ).toEqual({ value: '1' });
     expect(
       migrated.prepare('SELECT full_name FROM retention_customers WHERE id = ?').get('cust-1'),
     ).toMatchObject({ full_name: 'Amira' });
@@ -2614,6 +2677,13 @@ describe('loyalty migration 0059/0060 parity and additivity', () => {
 
     const full = new DatabaseSync(':memory:');
     full.exec(schemaSql);
+
+    const businessesColumns = (handle: any) =>
+      handle
+        .prepare('PRAGMA table_info(businesses)')
+        .all()
+        .map((col: any) => `${col.name}:${col.type}:${col.notnull}:${col.dflt_value ?? ''}`);
+    expect(businessesColumns(migrated)).toEqual(businessesColumns(full));
 
     const objectSql = (handle: any, filter: 'loyalty' | 'all') => {
       const where =

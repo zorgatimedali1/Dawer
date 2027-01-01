@@ -36,6 +36,9 @@ async function updateFeatures(request: Request, env: Env): Promise<Response> {
   if (input.rewardsEnabled !== undefined) {
     await setPlatformFeature(env, 'rewards', input.rewardsEnabled);
   }
+  if (input.loyaltyEnabled !== undefined) {
+    await setPlatformFeature(env, 'loyalty', input.loyaltyEnabled);
+  }
 
   await writeAuditLog(env, {
     businessId: null,

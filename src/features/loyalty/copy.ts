@@ -71,6 +71,9 @@ const fr = {
     loadErrorTitle: 'Impossible de charger la carte de fidélité',
     loadErrorDescription:
       'Les données du programme n’ont pas pu être récupérées. Vérifiez votre connexion puis réessayez.',
+    disabledTitle: 'Carte de fidélité indisponible',
+    disabledBody:
+      'La carte de fidélité est désactivée pour ce compte. Contactez votre administrateur ou souscrivez une offre qui l’inclut.',
     inactiveBanner:
       'Le programme de fidélité est inactif : les QR codes publics ne permettent pas de rejoindre la carte. Vous pouvez le réactiver dans l’onglet Programme.',
     tabs: {
@@ -570,6 +573,9 @@ const en: LoyaltyCopy = {
     loadErrorTitle: 'Unable to load the loyalty card',
     loadErrorDescription:
       'The program data could not be loaded. Check your connection and try again.',
+    disabledTitle: 'Loyalty card unavailable',
+    disabledBody:
+      'The loyalty card is disabled for this account. Contact your administrator or choose a plan that includes it.',
     inactiveBanner:
       'The loyalty program is inactive: public QR codes cannot enroll new customers. Re-enable it from the Program tab.',
     tabs: {

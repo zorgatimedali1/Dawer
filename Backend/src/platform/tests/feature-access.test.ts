@@ -220,6 +220,48 @@ describe('POST /api/admin/accounts/:id/features', () => {
     expect(revoked.wheel_theme_override).toBe(overrideTheme);
   });
 
+  it('switches the loyalty card off per account and returns the flag on the account detail', async () => {
+    const toggled = await body(
+      await handleAdminRoute(
+        operatorRequest(
+          `/api/admin/accounts/${merchant.userId}/features`,
+          'POST',
+          { loyaltyEnabled: false, reason: 'fraud review' },
+          operator.token,
+        ),
+        env,
+      ),
+    );
+    expect(toggled).toMatchObject({
+      success: true,
+      featureAccess: { loyaltyEnabled: false },
+    });
+
+    expect(
+      db.query<{ loyalty_enabled: number }>(
+        'SELECT loyalty_enabled FROM businesses WHERE id = ?',
+        merchant.businessId,
+      )[0]!.loyalty_enabled,
+    ).toBe(0);
+
+    const detail = await body(
+      await handleAdminRoute(
+        operatorRequest(`/api/admin/accounts/${merchant.userId}`, 'GET', undefined, operator.token),
+        env,
+      ),
+    );
+    expect(detail.featureAccess).toMatchObject({ loyaltyEnabled: false });
+    expect(detail.businesses[0]).toMatchObject({ loyaltyEnabled: false });
+
+    const entry = db.query<{ metadata: string }>(
+      `SELECT metadata FROM audit_logs WHERE action = 'ADMIN_FEATURE_ACCESS_UPDATED' ORDER BY created_at DESC`,
+    )[0];
+    expect(JSON.parse(entry.metadata)).toMatchObject({
+      reason: 'fraud review',
+      features: { loyaltyEnabled: false },
+    });
+  });
+
   it('404s for an unknown account', async () => {
     const response = await handleAdminRoute(
       operatorRequest('/api/admin/accounts/nope/features', 'POST', { whatsappEnabled: false, reason: 'nope' }, operator.token),
@@ -252,7 +294,44 @@ describe('platform-wide feature switches', () => {
       // the design access its plan already paid for.
       wheelDesignEnabled: true,
       rewardsEnabled: true,
+      loyaltyEnabled: true,
     });
+  });
+
+  it('turns the loyalty card off and back on, propagating to businesses and auditing', async () => {
+    const off = await body(
+      await handlePlatformFeaturesRoute(
+        operatorRequest('/api/admin/platform-features', 'POST', { loyaltyEnabled: false }, operator.token),
+        env,
+      ),
+    );
+    expect(off.features).toMatchObject({ loyaltyEnabled: false });
+
+    expect(
+      db.query<{ loyalty_enabled: number }>(
+        'SELECT loyalty_enabled FROM businesses WHERE id = ?',
+        merchant.businessId,
+      )[0]!.loyalty_enabled,
+    ).toBe(0);
+
+    const on = await body(
+      await handlePlatformFeaturesRoute(
+        operatorRequest('/api/admin/platform-features', 'POST', { loyaltyEnabled: true }, operator.token),
+        env,
+      ),
+    );
+    expect(on.features.loyaltyEnabled).toBe(true);
+    expect(
+      db.query<{ loyalty_enabled: number }>(
+        'SELECT loyalty_enabled FROM businesses WHERE id = ?',
+        merchant.businessId,
+      )[0]!.loyalty_enabled,
+    ).toBe(1);
+
+    const entry = db.query<{ metadata: string }>(
+      `SELECT metadata FROM audit_logs WHERE action = 'ADMIN_PLATFORM_FEATURES_UPDATED' ORDER BY created_at DESC`,
+    )[0];
+    expect(JSON.parse(entry.metadata)).toMatchObject({ loyaltyEnabled: true });
   });
 
   it('turns rewards off and back on, propagating to businesses and auditing', async () => {

@@ -60,6 +60,19 @@ describe('home pricing section', () => {
     expect(screen.getByText('Offre réservée aux 50 premiers commerçants')).toBeInTheDocument();
   });
 
+  it('promotes the QR loyalty card in the feature grid and on every plan', () => {
+    renderHome();
+
+    expect(screen.getByRole('heading', { name: 'Carte de fidélité QR' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/tampon automatique sur place, protection anti-fraude/),
+    ).toBeInTheDocument();
+    // Starter + Pro + Business + Enterprise each list the loyalty card.
+    expect(
+      screen.getAllByText('Carte de fidélité QR avec tampons et récompenses'),
+    ).toHaveLength(4);
+  });
+
   it('replaces name, price and bullets with the operator-maintained feed', async () => {
     stubMarketingFeeds({
       plans: {

@@ -193,6 +193,31 @@ describe('platform dashboard page', () => {
     );
   });
 
+  it('renders and toggles the loyalty card platform master switch', async () => {
+    const fetchMock = createFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    const loyalty = await screen.findByRole('switch', { name: 'Loyalty card' });
+    expect(loyalty).toHaveAttribute('aria-checked', 'true');
+
+    await userEvent.click(loyalty);
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        (call) =>
+          String(call[0]).includes('/api/admin/platform-features') &&
+          (call[1] as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post![1]?.body))).toEqual({ loyaltyEnabled: false });
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Loyalty card is now disabled platform-wide.',
+    );
+  });
+
   it('surfaces an error banner when a stats call fails', async () => {
     vi.stubGlobal(
       'fetch',

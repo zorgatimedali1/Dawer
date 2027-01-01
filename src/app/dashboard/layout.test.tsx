@@ -149,6 +149,24 @@ describe('dashboard plan access gate', () => {
     },
   };
 
+  it('redirects the loyalty workspace to Overview when the loyalty switch is off', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...billingPayload(paidAccess),
+      features: {
+        emailEnabled: true,
+        whatsappEnabled: true,
+        smsEnabled: true,
+        rewardsEnabled: true,
+        loyaltyEnabled: false,
+      },
+    })));
+
+    renderDashboard('/dashboard/loyalty');
+
+    expect(await screen.findByText('overview page')).toBeInTheDocument();
+    expect(screen.queryByText('loyalty workspace')).not.toBeInTheDocument();
+  });
+
   it('hides the marketing menu entries while the operator switches are off', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
       ...billingPayload(paidAccess),

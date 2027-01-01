@@ -47,21 +47,28 @@ export function WorkspaceGate({
   }
 
   if (showInitialError) {
+    const disabled = Boolean(
+      bootError && /disabled by the platform administrator/i.test(bootError),
+    );
     return (
       <Card className="flex flex-col items-center gap-3 px-5 py-12 text-center">
         <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-danger-100 text-danger-700 dark:bg-danger-900/40 dark:text-danger-200">
           <AlertTriangle className="h-5 w-5" aria-hidden />
         </span>
         <div className="max-w-md space-y-1">
-          <p className="text-[15px] font-semibold text-ink">{copy.page.loadErrorTitle}</p>
+          <p className="text-[15px] font-semibold text-ink">
+            {disabled ? copy.page.disabledTitle : copy.page.loadErrorTitle}
+          </p>
           <p className="text-[13px] leading-relaxed text-ink-muted">
-            {bootError || copy.page.loadErrorDescription}
+            {disabled ? copy.page.disabledBody : bootError || copy.page.loadErrorDescription}
           </p>
         </div>
-        <Button type="button" variant="primary" size="sm" onClick={reloadBootstrap}>
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-          {copy.common.retry}
-        </Button>
+        {disabled ? null : (
+          <Button type="button" variant="primary" size="sm" onClick={reloadBootstrap}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+            {copy.common.retry}
+          </Button>
+        )}
       </Card>
     );
   }

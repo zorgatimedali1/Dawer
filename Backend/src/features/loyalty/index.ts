@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import type { Env } from '../../types';
 import { getAuthenticatedUser, getPrimaryBusinessId } from '../../lib/tenant';
+import { assertFeatureEnabled, FeatureDisabledError } from '../../lib/feature-access';
 import { ApiError, fail } from './http/response';
 import { loadLoyaltyTenantContext, type LoyaltyTenantContext } from './http/context';
 import { handleProgramGet, handleProgramPut } from './handlers/program';
@@ -212,8 +213,13 @@ export async function handleLoyaltyRoute(request: Request, env: Env): Promise<Re
       return fail('You do not have access to this business.', 403);
     }
 
+    await assertFeatureEnabled(env, businessId, 'loyalty');
+
     return await selected.route.handler(request, env, context, selected.params);
   } catch (error) {
+    if (error instanceof FeatureDisabledError) {
+      return fail(error.message, 403, { code: 'loyalty_disabled' });
+    }
     if (error instanceof ApiError) {
       return fail(error.message, error.status, error.details);
     }

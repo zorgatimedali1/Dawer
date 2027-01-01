@@ -22,7 +22,7 @@ export default function DashboardHubPage() {
 
 function HubContent() {
   const { user, logout } = useAppContext();
-  const { access, loading } = useDashboardBilling();
+  const { access, features, loading } = useDashboardBilling();
   const t = useT();
 
   const canManage = access ? access.canManage : true;
@@ -34,7 +34,7 @@ function HubContent() {
     void logout().finally(() => goToPublicDemo());
   };
 
-  const modules = [
+  const allModules = [
     {
       href: '/dashboard/loyalty',
       title: t.hub.loyaltyTitle,
@@ -54,6 +54,9 @@ function HubContent() {
         'from-amber-500/15 via-warning-50/60 to-transparent text-amber-700 dark:text-amber-300',
     },
   ];
+  const modules = allModules.filter(
+    (module) => module.href !== '/dashboard/loyalty' || (features?.loyaltyEnabled ?? true),
+  );
 
   return (
     <div className="min-h-screen bg-surface-2 text-ink">

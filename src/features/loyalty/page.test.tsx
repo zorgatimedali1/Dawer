@@ -300,6 +300,28 @@ describe('Loyalty workspace', () => {
     expect(screen.queryByText('Accès en lecture seule')).not.toBeInTheDocument();
   });
 
+  it('shows a dedicated unavailable state when the operator disabled the loyalty card', async () => {
+    installFetch({
+      'GET /api/loyalty/program': () =>
+        jsonResponse(
+          {
+            success: false,
+            message: 'The loyalty card is currently disabled by the platform administrator.',
+          },
+          403,
+        ),
+    });
+    renderLoyalty();
+
+    expect(
+      await screen.findByText('Carte de fidélité indisponible'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/La carte de fidélité est désactivée pour ce compte/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument();
+  });
+
   it('redirects legacy ?tab= links to the matching workspace page', async () => {
     installFetch();
     renderLoyalty('/dashboard/loyalty?tab=rewards');

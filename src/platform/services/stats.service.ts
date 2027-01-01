@@ -6,6 +6,7 @@ export interface PlatformFeatures {
   smsEnabled: boolean;
   wheelDesignEnabled: boolean;
   rewardsEnabled: boolean;
+  loyaltyEnabled: boolean;
 }
 
 export interface RevenueOverview {

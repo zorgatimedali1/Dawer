@@ -63,6 +63,8 @@ export interface MarketingFeatures {
   rewardsEnabled: boolean;
   /** SMS module switch — Pro-tier only and stays off until the operator enables it. */
   smsEnabled: boolean;
+  /** Loyalty card switch; default on so existing QR codes keep working. */
+  loyaltyEnabled: boolean;
 }
 
 export const DEFAULT_MARKETING_FEATURES: MarketingFeatures = {
@@ -70,6 +72,7 @@ export const DEFAULT_MARKETING_FEATURES: MarketingFeatures = {
   emailEnabled: false,
   rewardsEnabled: true,
   smsEnabled: false,
+  loyaltyEnabled: true,
 };
 
 export interface BillingState {
@@ -152,6 +155,7 @@ export class BillingService {
         emailEnabled: result.features?.emailEnabled ?? DEFAULT_MARKETING_FEATURES.emailEnabled,
         rewardsEnabled: result.features?.rewardsEnabled ?? DEFAULT_MARKETING_FEATURES.rewardsEnabled,
         smsEnabled: result.features?.smsEnabled ?? DEFAULT_MARKETING_FEATURES.smsEnabled,
+        loyaltyEnabled: result.features?.loyaltyEnabled ?? DEFAULT_MARKETING_FEATURES.loyaltyEnabled,
       },
     };
   }

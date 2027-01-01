@@ -89,7 +89,13 @@ export default function DashboardPage() {
   }, [load]);
 
   const toggleFeature = async (
-    key: 'whatsappEnabled' | 'emailEnabled' | 'smsEnabled' | 'wheelDesignEnabled' | 'rewardsEnabled',
+    key:
+      | 'whatsappEnabled'
+      | 'emailEnabled'
+      | 'smsEnabled'
+      | 'wheelDesignEnabled'
+      | 'rewardsEnabled'
+      | 'loyaltyEnabled',
     value: boolean,
   ) => {
     setBusy(true);
@@ -108,7 +114,9 @@ export default function DashboardPage() {
               ? 'SMS marketing'
               : key === 'wheelDesignEnabled'
                 ? 'Wheel design'
-                : 'Rewards';
+                : key === 'loyaltyEnabled'
+                  ? 'Loyalty card'
+                  : 'Rewards';
       setNotice(`${label} is now ${value ? 'enabled' : 'disabled'} platform-wide.`);
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : 'Unable to update the switch.');
@@ -308,6 +316,13 @@ export default function DashboardPage() {
                 checked={features?.rewardsEnabled ?? true}
                 disabled={busy}
                 onToggle={(value) => void toggleFeature('rewardsEnabled', value)}
+              />
+              <FeatureSwitch
+                id="platform-loyalty"
+                label="Loyalty card"
+                checked={features?.loyaltyEnabled ?? true}
+                disabled={busy}
+                onToggle={(value) => void toggleFeature('loyaltyEnabled', value)}
               />
             </div>
 

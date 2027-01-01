@@ -140,7 +140,7 @@ async function getAccount(request: Request, env: Env, accountId: string): Promis
   const businesses = await env.DB.prepare(
     `SELECT bm.role, bm.created_at AS joined_at, b.id, b.name, b.slug, b.play_policy, b.created_at,
             b.whatsapp_enabled, b.email_enabled, b.sms_enabled, b.wheel_design_enabled,
-            b.rewards_enabled, b.wheel_theme, b.wheel_theme_override,
+            b.rewards_enabled, b.loyalty_enabled, b.wheel_theme, b.wheel_theme_override,
             (SELECT p.slug FROM subscriptions s
               INNER JOIN plans p ON p.id = s.plan_id
               WHERE s.business_id = b.id
@@ -169,6 +169,7 @@ async function getAccount(request: Request, env: Env, accountId: string): Promis
       sms_enabled: number;
       wheel_design_enabled: number;
       rewards_enabled: number;
+      loyalty_enabled: number;
       wheel_theme: string | null;
       wheel_theme_override: string | null;
       plan_slug: string | null;
@@ -220,6 +221,7 @@ async function getAccount(request: Request, env: Env, accountId: string): Promis
     wheelDesignEnabled: businessRows.every((business) => Number(business.wheel_design_enabled) === 1),
     rewardsEnabled: businessRows.every((business) => Number(business.rewards_enabled) === 1),
     smsEnabled: businessRows.every((business) => Number(business.sms_enabled) === 1),
+    loyaltyEnabled: businessRows.every((business) => Number(business.loyalty_enabled) === 1),
   };
 
   // Wheel design: the setter writes every business, so the account view is
@@ -258,6 +260,7 @@ async function getAccount(request: Request, env: Env, accountId: string): Promis
       smsEnabled: Number(business.sms_enabled) === 1,
       wheelDesignEnabled: Number(business.wheel_design_enabled) === 1,
       rewardsEnabled: Number(business.rewards_enabled) === 1,
+      loyaltyEnabled: Number(business.loyalty_enabled) === 1,
       planSlug: business.plan_slug ?? 'starter',
       createdAt: business.created_at,
     })),
@@ -458,6 +461,7 @@ async function setFeatureAccess(
     smsEnabled?: boolean;
     wheelDesignEnabled?: boolean;
     rewardsEnabled?: boolean;
+    loyaltyEnabled?: boolean;
     reason?: string;
   },
 ): Promise<Response> {
@@ -473,6 +477,7 @@ async function setFeatureAccess(
   if (update.smsEnabled !== undefined) flags.smsEnabled = update.smsEnabled;
   if (update.wheelDesignEnabled !== undefined) flags.wheelDesignEnabled = update.wheelDesignEnabled;
   if (update.rewardsEnabled !== undefined) flags.rewardsEnabled = update.rewardsEnabled;
+  if (update.loyaltyEnabled !== undefined) flags.loyaltyEnabled = update.loyaltyEnabled;
   const grantsWheelDesign = flags.wheelDesignEnabled === true;
 
   const result = await env.DB.prepare(
@@ -482,6 +487,7 @@ async function setFeatureAccess(
        sms_enabled = COALESCE(?, sms_enabled),
        wheel_design_enabled = COALESCE(?, wheel_design_enabled),
        rewards_enabled = COALESCE(?, rewards_enabled),
+       loyalty_enabled = COALESCE(?, loyalty_enabled),
        wheel_theme_override = CASE WHEN ? = 1 THEN NULL ELSE wheel_theme_override END,
        updated_at = ?
      WHERE id IN (SELECT business_id FROM business_members WHERE user_id = ?)`,
@@ -492,6 +498,7 @@ async function setFeatureAccess(
       flags.smsEnabled === undefined ? null : flags.smsEnabled ? 1 : 0,
       flags.wheelDesignEnabled === undefined ? null : flags.wheelDesignEnabled ? 1 : 0,
       flags.rewardsEnabled === undefined ? null : flags.rewardsEnabled ? 1 : 0,
+      flags.loyaltyEnabled === undefined ? null : flags.loyaltyEnabled ? 1 : 0,
       grantsWheelDesign ? 1 : 0,
       new Date().toISOString(),
       accountId,

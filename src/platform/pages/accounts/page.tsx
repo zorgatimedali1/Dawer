@@ -129,7 +129,13 @@ export default function AccountsPage() {
   };
 
   const toggleFeature = (
-    key: 'whatsappEnabled' | 'emailEnabled' | 'smsEnabled' | 'wheelDesignEnabled' | 'rewardsEnabled',
+    key:
+      | 'whatsappEnabled'
+      | 'emailEnabled'
+      | 'smsEnabled'
+      | 'wheelDesignEnabled'
+      | 'rewardsEnabled'
+      | 'loyaltyEnabled',
     value: boolean,
   ) => {
     if (!detail) return;
@@ -142,7 +148,9 @@ export default function AccountsPage() {
             ? 'SMS marketing'
             : key === 'wheelDesignEnabled'
               ? 'Wheel design'
-              : 'Rewards';
+              : key === 'loyaltyEnabled'
+                ? 'Loyalty card'
+                : 'Rewards';
     const handOver = key === 'wheelDesignEnabled' && value;
     void run(
       () => AccountsService.setFeatureAccess(detail.account.id, { [key]: value }),
@@ -741,6 +749,24 @@ export default function AccountsPage() {
                 checked={detail.featureAccess?.rewardsEnabled ?? true}
                 disabled={busy}
                 onToggle={(value) => toggleFeature('rewardsEnabled', value)}
+              />
+            </div>
+          </DetailSection>
+
+          <DetailSection title="Loyalty card access">
+            <p className="mb-4 text-sm text-ink-muted">
+              When off, every merchant of this account is blocked from the loyalty workspace and public QR
+              codes stop enrolling or stamping cards. Existing cards and history are kept and come back when
+              re-enabled.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FeatureSwitchRow
+                id="account-loyalty"
+                label="Loyalty card"
+                description="QR loyalty cards, stamps and rewards"
+                checked={detail.featureAccess?.loyaltyEnabled ?? true}
+                disabled={busy}
+                onToggle={(value) => toggleFeature('loyaltyEnabled', value)}
               />
             </div>
           </DetailSection>

@@ -15,14 +15,20 @@ function jsonResponse(payload: unknown) {
   });
 }
 
-function billingPayload(canManage: boolean) {
+function billingPayload(canManage: boolean, loyaltyEnabled = true) {
   return {
     success: true,
     plans: [],
     subscription: null,
     pendingRequest: null,
     usage: { campaigns: 0, customers: 0 },
-    features: { whatsappEnabled: true, emailEnabled: true, rewardsEnabled: true, smsEnabled: true },
+    features: {
+      whatsappEnabled: true,
+      emailEnabled: true,
+      rewardsEnabled: true,
+      smsEnabled: true,
+      loyaltyEnabled,
+    },
     access: {
       state: canManage ? 'active' : 'expired',
       canManage,
@@ -40,7 +46,7 @@ function billingPayload(canManage: boolean) {
   };
 }
 
-function renderHub(canManage: boolean) {
+function renderHub(canManage: boolean, loyaltyEnabled = true) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -51,7 +57,7 @@ function renderHub(canManage: boolean) {
           user: { id: 'u1', email: 'ada@example.test', firstName: 'Ada', lastName: 'Lovelace', role: 'merchant' },
         });
       }
-      return jsonResponse(billingPayload(canManage));
+      return jsonResponse(billingPayload(canManage, loyaltyEnabled));
     }),
   );
   return render(
@@ -99,6 +105,19 @@ describe('DashboardHubPage', () => {
     for (const link of lockedLinks) {
       expect(link).toHaveAttribute('href', '/dashboard/billing');
     }
+  });
+
+  it('hides the loyalty module when the operator disables the loyalty card', async () => {
+    renderHub(true, false);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Que souhaitez-vous gérer ?' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Carte de fidélité/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Roue de la fortune/ })).toHaveAttribute(
+      'href',
+      '/dashboard/overview',
+    );
   });
 
   it('signs out and returns to the public demo section', async () => {

@@ -319,6 +319,9 @@ export const landing: D<typeof frDict.landing> = {
   featureAutomationTitle: 'Reward automation',
   featureAutomationBody:
     'Deliver coupons, prizes, and incentives using rules managed by your backend for compliance and trust.',
+  featureLoyaltyTitle: 'QR loyalty card',
+  featureLoyaltyBody:
+    'Keep customers coming back with a QR stamp card: one-tap stamping on site, built-in anti-fraud protection, and one-step reward validation.',
   howItWorks: 'How it works',
   workflowTitle: 'From campaign idea to repeat customer in a few steps.',
   stepWorkspace: 'Create a merchant workspace',

@@ -6,6 +6,7 @@ import {
   Check,
   Gift,
   Menu,
+  Stamp,
   Workflow,
   X,
 } from 'lucide-react';
@@ -74,6 +75,7 @@ export default function Home() {
     { title: t.landing.featureOrchestrationTitle, description: t.landing.featureOrchestrationBody, icon: Workflow },
     { title: t.landing.featureIntelligenceTitle, description: t.landing.featureIntelligenceBody, icon: BarChart3 },
     { title: t.landing.featureAutomationTitle, description: t.landing.featureAutomationBody, icon: Gift },
+    { title: t.landing.featureLoyaltyTitle, description: t.landing.featureLoyaltyBody, icon: Stamp },
   ];
 
   const steps = [
@@ -258,7 +260,7 @@ export default function Home() {
             </h2>
           </div>
 
-          <div className="mt-12 grid gap-5 md:grid-cols-3">
+          <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {features.map(({ title, description, icon: Icon }) => (
               <Card key={title} className="bg-elevated p-6">
                 <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-brand-700 dark:text-accent-bright">

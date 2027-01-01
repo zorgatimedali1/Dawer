@@ -27,7 +27,13 @@ const detail = {
   success: true,
   account,
   playPolicy: { mode: 'off', perDay: 1, cooldownMinutes: 0 },
-  featureAccess: { whatsappEnabled: true, emailEnabled: true, wheelDesignEnabled: true, rewardsEnabled: true },
+  featureAccess: {
+    whatsappEnabled: true,
+    emailEnabled: true,
+    wheelDesignEnabled: true,
+    rewardsEnabled: true,
+    loyaltyEnabled: true,
+  },
   wheelTheme: null,
   wheelThemeOverride: null,
   planSlug: 'growth',
@@ -229,6 +235,29 @@ describe('platform accounts page', () => {
     expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({ rewardsEnabled: false });
 
     expect(await screen.findByRole('status')).toHaveTextContent('Rewards disabled.');
+  });
+
+  it('toggles the per-account loyalty card switch immediately', async () => {
+    const fetchMock = createFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AccountsPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Ada Lovelace/ }));
+
+    expect(await screen.findByText('Loyalty card access')).toBeInTheDocument();
+    const loyaltySwitch = screen.getByRole('switch', { name: 'Loyalty card' });
+    expect(loyaltySwitch).toHaveAttribute('aria-checked', 'true');
+
+    await userEvent.click(loyaltySwitch);
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/u1/features'))).toBe(true),
+    );
+
+    const call = fetchMock.mock.calls.find((entry) => String(entry[0]).includes('/u1/features'));
+    expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({ loyaltyEnabled: false });
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Loyalty card disabled.');
   });
 
   it('reveals and submits the limits for the windowed policy', async () => {
