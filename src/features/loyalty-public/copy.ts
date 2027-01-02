@@ -38,6 +38,7 @@ export interface LoyaltyCopy {
   captchaFailed: string;
   geofenceRequired: string;
   geofenceOutside: string;
+  scanRequired: string;
   locationHint: string;
   geolocationUnavailable: string;
   validationError: string;
@@ -154,6 +155,7 @@ const fr: LoyaltyCopy = {
     'La localisation est requise pour ajouter un tampon depuis ce commerce.',
   geofenceOutside:
     'Vous devez être sur place chez le commerçant pour ajouter un tampon.',
+  scanRequired: 'Scannez le QR code sur place pour ajouter un tampon.',
   locationHint: 'Votre position est vérifiée pour ajouter un tampon sur place.',
   geolocationUnavailable:
     "Activez la localisation de votre appareil pour ajouter un tampon depuis le commerce.",
@@ -283,6 +285,7 @@ const en: LoyaltyCopy = {
   geofenceRequired:
     'Location access is required to add a stamp from this business.',
   geofenceOutside: 'You need to be at the venue to add a stamp.',
+  scanRequired: 'Scan the QR code on site to add a stamp.',
   locationHint: 'Your location is checked when adding a stamp on site.',
   geolocationUnavailable:
     'Enable location access on your device to add a stamp from the business.',
@@ -409,6 +412,7 @@ const ar: LoyaltyCopy = {
   captchaFailed: 'فشل التحقق الأمني. يرجى إعادة المحاولة.',
   geofenceRequired: 'يلزم السماح بالوصول إلى الموقع لإضافة ختم من هذا المتجر.',
   geofenceOutside: 'يجب أن تكون في موقع المتجر لإضافة ختم.',
+  scanRequired: 'امسح رمز QR في المتجر لإضافة ختم.',
   locationHint: 'يتم التحقق من موقعك عند إضافة ختم في المكان.',
   geolocationUnavailable:
     'فعّل خدمة الموقع على جهازك لإضافة ختم من المتجر.',

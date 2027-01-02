@@ -704,6 +704,40 @@ describe('LoyaltyPublicPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('asks the customer to scan the QR code on site when the scan window expired', async () => {
+    window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
+    installFetch({
+      'GET /api/public/loyalty/AB12CD': configHandler,
+      'GET /api/public/loyalty/AB12CD/card': () =>
+        jsonResponse({
+          success: true,
+          card: makeCard(),
+          program: PROGRAM,
+          business: BUSINESS,
+          qr: QR,
+          turnstileSiteKey: null,
+        }),
+      'POST /api/public/loyalty/AB12CD/credit': () =>
+        jsonResponse(
+          {
+            success: false,
+            message: 'Scan the QR code at the venue to add a stamp.',
+            details: { reason: 'scan_required' },
+          },
+          403,
+        ),
+    });
+    renderPage();
+    const user = userEvent.setup();
+
+    await screen.findByRole('heading', { name: 'Bonjour Amine' });
+    await user.click(screen.getByRole('button', { name: 'Ajouter un tampon' }));
+
+    expect(
+      await screen.findByText('Scannez le QR code sur place pour ajouter un tampon.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows a notice while the welcome stamp is pending verification', async () => {
     window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
     installFetch({

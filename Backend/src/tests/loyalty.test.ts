@@ -176,6 +176,9 @@ async function credit(
   token: string,
   payload: Record<string, unknown> = {},
 ): Promise<{ response: Response; body: any; error: any }> {
+  // Mirror the real public page: the QR page is opened (config GET) before the
+  // customer can claim a stamp, starting the short-lived on-site scan window.
+  await publicApi(code, null, 'GET');
   const withTurnstile =
     'turnstileToken' in payload ? payload : { ...payload, turnstileToken: 'credit-ok' };
   const response = await publicApi(code, 'credit', 'POST', { token, ...withTurnstile });
@@ -1017,6 +1020,57 @@ describe('loyalty public config, join and card session', () => {
     });
     expect(inside.response.status).toBe(200);
     expect(inside.body.card).toMatchObject({ balance: 1, lifetimeStamps: 1 });
+  });
+
+  it('requires a fresh QR scan within 10 minutes before self-stamping', async () => {
+    const { qr, code } = await setupPublic();
+    vi.useFakeTimers();
+    const base = new Date(FIXED_NOW);
+    vi.setSystemTime(base);
+    const joined = await joinOk(code);
+
+    // No QR page load on this device: the credit request is rejected.
+    const unscanned = await publicApi(code, 'credit', 'POST', {
+      token: joined.token,
+      turnstileToken: 'credit-ok',
+    });
+    expect(unscanned.status).toBe(403);
+    expect((await readBody(unscanned)).details).toEqual({ reason: 'scan_required' });
+
+    // Opening the QR page starts the scan window and writes a short-lived marker.
+    const config = await publicApi(code, null, 'GET');
+    expect(config.status).toBe(200);
+    const markerKey = (env as any).TOKENS.keys().find((key: string) =>
+      key.startsWith(`loyalty:fresh-scan:${qr.id}:`),
+    );
+    expect(markerKey).toBeTruthy();
+    expect((env as any).TOKENS.ttlOf(markerKey)).toBe(15 * 60);
+
+    const fresh = await publicApi(code, 'credit', 'POST', {
+      token: joined.token,
+      turnstileToken: 'credit-ok',
+      requestId: 'fresh-scan-request-1',
+    });
+    expect(fresh.status).toBe(200);
+
+    // Eleven minutes later the stale marker no longer authorizes a stamp.
+    vi.setSystemTime(new Date(base.getTime() + 11 * 60_000));
+    const stale = await publicApi(code, 'credit', 'POST', {
+      token: joined.token,
+      turnstileToken: 'credit-ok',
+      requestId: 'fresh-scan-request-2',
+    });
+    expect(stale.status).toBe(403);
+    expect((await readBody(stale)).details).toEqual({ reason: 'scan_required' });
+
+    // Re-opening the QR page refreshes the window.
+    expect((await publicApi(code, null, 'GET')).status).toBe(200);
+    const rescanned = await publicApi(code, 'credit', 'POST', {
+      token: joined.token,
+      turnstileToken: 'credit-ok',
+      requestId: 'fresh-scan-request-3',
+    });
+    expect(rescanned.status).toBe(200);
   });
 
   it('rejects invalid, foreign-tenant and archived-customer access', async () => {
@@ -1864,7 +1918,9 @@ describe('loyalty manual card adjustments and KPIs', () => {
       rewardsCancelled: 0,
       joinEvents: 2,
       earnEvents: 4,
-      scanCount: 0,
+      // The public page is opened once before the stamp requests (fresh-scan
+      // window), which records one scan for the shared device/ip.
+      scanCount: 1,
       joinCount: 2,
       rewardedMembers: 1,
       redemptionRate: 100,

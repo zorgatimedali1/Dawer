@@ -104,6 +104,9 @@ const QR: QrCodeItem = {
   publicCode: 'AB12CD34EF',
   label: 'Comptoir',
   location: 'Tunis',
+  latitude: null,
+  longitude: null,
+  radiusM: 150,
   active: true,
   scanCount: 12,
   joinCount: 4,
@@ -603,5 +606,108 @@ describe('Loyalty workspace', () => {
         'Cette récompense a été débloquée par votre propre ajustement : un autre propriétaire ou manager doit la valider.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('captures the venue location and radius when creating and editing a QR code', async () => {
+    const originalGeolocation = window.navigator.geolocation;
+    Object.defineProperty(window.navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (
+          success: (position: { coords: { latitude: number; longitude: number } }) => void,
+        ) => success({ coords: { latitude: 36.8065123, longitude: 10.1815123 } }),
+      },
+    });
+    try {
+      const { requests } = installFetch({
+        'POST /api/loyalty/qr': ({ body }) =>
+          jsonResponse(
+            {
+              success: true,
+              qr: {
+                ...QR,
+                id: 'qr-new',
+                publicCode: 'NEWCODE123',
+                latitude: body?.latitude ?? null,
+                longitude: body?.longitude ?? null,
+                radiusM: body?.radiusM ?? 150,
+              },
+            },
+            201,
+          ),
+        'PATCH /api/loyalty/qr/qr-1': ({ body }) =>
+          jsonResponse({
+            success: true,
+            qr: {
+              ...QR,
+              ...(body ?? {}),
+            },
+          }),
+      });
+      renderLoyalty('/dashboard/loyalty/qr');
+      const user = userEvent.setup();
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Points de scan (QR)' }),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Utiliser ma position actuelle' }));
+      expect(
+        await screen.findByText('Position enregistrée : 36.80651, 10.18151'),
+      ).toBeInTheDocument();
+
+      const radiusInput = screen.getByLabelText('Rayon autorisé (m)');
+      await user.clear(radiusInput);
+      await user.type(radiusInput, '250');
+      await user.click(screen.getByRole('button', { name: 'Créer le QR code' }));
+
+      await waitFor(() =>
+        expect(
+          requests.some(
+            (request) => request.method === 'POST' && request.url.endsWith('/api/loyalty/qr'),
+          ),
+        ).toBe(true),
+      );
+      const createRequest = requests.find(
+        (request) => request.method === 'POST' && request.url.endsWith('/api/loyalty/qr'),
+      );
+      expect(createRequest?.body).toMatchObject({
+        latitude: 36.806512,
+        longitude: 10.181512,
+        radiusM: 250,
+      });
+
+      // Editing an existing QR without coordinates attaches the venue too.
+      const editButtons = await screen.findAllByRole('button', { name: 'Modifier' });
+      await user.click(editButtons[editButtons.length - 1]!);
+      const locateButtons = screen.getAllByRole('button', {
+        name: 'Utiliser ma position actuelle',
+      });
+      await user.click(locateButtons[locateButtons.length - 1]!);
+      expect(
+        await screen.findByText('Position enregistrée : 36.80651, 10.18151'),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+
+      await waitFor(() =>
+        expect(
+          requests.some(
+            (request) => request.method === 'PATCH' && request.url.endsWith('/api/loyalty/qr/qr-1'),
+          ),
+        ).toBe(true),
+      );
+      const patchRequest = requests.find(
+        (request) => request.method === 'PATCH' && request.url.endsWith('/api/loyalty/qr/qr-1'),
+      );
+      expect(patchRequest?.body).toMatchObject({
+        latitude: 36.806512,
+        longitude: 10.181512,
+        radiusM: 150,
+      });
+    } finally {
+      Object.defineProperty(window.navigator, 'geolocation', {
+        configurable: true,
+        value: originalGeolocation,
+      });
+    }
   });
 });

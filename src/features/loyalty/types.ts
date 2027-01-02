@@ -116,6 +116,9 @@ export interface QrCodeItem {
   publicCode: string;
   label: string | null;
   location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusM: number;
   active: boolean;
   scanCount: number;
   joinCount: number;
@@ -126,11 +129,17 @@ export interface QrCodeItem {
 export interface QrInput {
   label: string | null;
   location: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusM?: number;
 }
 
 export interface QrPatch {
   label?: string | null;
   location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusM?: number;
   active?: boolean;
 }
 

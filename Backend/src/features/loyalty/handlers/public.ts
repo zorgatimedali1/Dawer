@@ -76,6 +76,10 @@ const CODE_THROTTLE_LIMIT = 20;
 const CODE_THROTTLE_WINDOW_SECONDS = 600;
 const CODE_DEVICE_THROTTLE_LIMIT = 40;
 const CODE_IP_THROTTLE_LIMIT = 80;
+/** Opening the QR page starts a short window during which a stamp can be claimed on site. */
+const FRESH_SCAN_WINDOW_MS = 10 * 60_000;
+/** KV marker lifetime; slightly longer than the window so the timestamp check decides. */
+const FRESH_SCAN_TTL_SECONDS = 15 * 60;
 
 const LOCALES = ['fr', 'ar-TN', 'en'] as const;
 const localeSchema = z.enum(LOCALES);
@@ -478,10 +482,58 @@ async function recordPublicScan(
   }
 }
 
+function freshScanKey(qrId: string, deviceHash: string): string {
+  return `loyalty:fresh-scan:${qrId}:${deviceHash}`;
+}
+
+/**
+ * Marks that this device just opened the QR page. Credit requests check this
+ * marker so a stamp can only be claimed right after a fresh page load (the
+ * geofence independently proves the device is on site). Best-effort: a failed
+ * marker write only means the next stamp is rejected with `scan_required`.
+ */
+async function markFreshScan(
+  env: Env,
+  request: Request,
+  context: PublicContext,
+): Promise<void> {
+  if (!env.TOKENS) return;
+  try {
+    const deviceHash = await deviceHashForRequest(env, request);
+    await env.TOKENS.put(freshScanKey(context.qr.id, deviceHash), String(Date.now()), {
+      expirationTtl: FRESH_SCAN_TTL_SECONDS,
+    });
+  } catch (error) {
+    console.error('loyalty.public.fresh_scan_mark_failed', error);
+  }
+}
+
+async function hasFreshScan(
+  env: Env,
+  qrId: string,
+  deviceHash: string,
+  nowMs: number,
+): Promise<boolean> {
+  if (!env.TOKENS) return false;
+  try {
+    const raw = await env.TOKENS.get(freshScanKey(qrId, deviceHash));
+    if (!raw) return false;
+    const scannedAt = Number.parseInt(raw, 10);
+    if (!Number.isFinite(scannedAt)) return false;
+    const age = nowMs - scannedAt;
+    // Timestamp check makes the window deterministic even if KV expiry lags.
+    return age >= -60_000 && age <= FRESH_SCAN_WINDOW_MS;
+  } catch (error) {
+    console.error('loyalty.public.fresh_scan_check_failed', error);
+    return false;
+  }
+}
+
 async function handleConfigGet(request: Request, env: Env, code: string): Promise<Response> {
   if (request.method !== 'GET') throw new ApiError(405, 'Method not allowed.');
   const context = await requirePublicContext(env, code);
   await recordPublicScan(env, request, context);
+  await markFreshScan(env, request, context);
   return ok(publicConfigPayload(env, context));
 }
 
@@ -1206,6 +1258,15 @@ async function handleCredit(request: Request, env: Env, code: string): Promise<R
       card: publicCardPayload(card, program, customer, timezone, now),
       rewardUnlocked: card.status === 'reward_ready',
       replayed: true,
+    });
+  }
+
+  // Stamps are only claimable shortly after the QR page was opened on this
+  // device; combined with the venue geofence above this keeps self-stamping
+  // on site instead of from a saved link opened at home later.
+  if (!(await hasFreshScan(env, context.qr.id, deviceHash, now.getTime()))) {
+    throw new ApiError(403, 'Scan the QR code at the venue to add a stamp.', {
+      reason: 'scan_required',
     });
   }
 

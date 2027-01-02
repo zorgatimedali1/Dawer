@@ -78,6 +78,165 @@ async function copyTextToClipboard(text: string): Promise<void> {
 }
 
 const QR_PAGE_SIZE = 20;
+const DEFAULT_VENUE_RADIUS = '150';
+const EMPTY_VENUE: VenueDraft = { latitude: null, longitude: null, radiusM: DEFAULT_VENUE_RADIUS };
+
+type VenueDraft = {
+  latitude: number | null;
+  longitude: number | null;
+  radiusM: string;
+};
+
+function roundCoordinate(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function parseRadius(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number.parseInt(trimmed, 10);
+  return value >= 30 && value <= 5000 ? value : null;
+}
+
+function venueFromQr(item: QrCodeItem | null): VenueDraft {
+  const latitude = typeof item?.latitude === 'number' ? item.latitude : null;
+  const longitude = typeof item?.longitude === 'number' ? item.longitude : null;
+  const hasVenue = latitude !== null && longitude !== null;
+  return {
+    latitude: hasVenue ? latitude : null,
+    longitude: hasVenue ? longitude : null,
+    radiusM:
+      item && typeof item.radiusM === 'number' && Number.isFinite(item.radiusM)
+        ? String(item.radiusM)
+        : DEFAULT_VENUE_RADIUS,
+  };
+}
+
+/**
+ * Optional venue geofence controls: captures the business GPS position via the
+ * browser so the public card only accepts stamps inside the chosen radius.
+ */
+function VenueLocationFields({
+  idPrefix,
+  value,
+  onChange,
+  disabled,
+  copy,
+}: {
+  idPrefix: string;
+  value: VenueDraft;
+  onChange: (next: VenueDraft) => void;
+  disabled?: boolean;
+  copy: LoyaltyCopy;
+}) {
+  const [locating, setLocating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latitude = value.latitude;
+  const longitude = value.longitude;
+  const hasVenue = latitude !== null && longitude !== null;
+
+  const locate = () => {
+    if (locating || disabled) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError(copy.qr.venueGeolocationUnavailable);
+      return;
+    }
+    setLocating(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocating(false);
+        onChange({
+          ...value,
+          latitude: roundCoordinate(position.coords.latitude),
+          longitude: roundCoordinate(position.coords.longitude),
+        });
+      },
+      () => {
+        setLocating(false);
+        setError(copy.qr.venueGeolocationUnavailable);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface-2/40 p-3.5">
+      <div className="flex flex-col gap-1">
+        <span className="text-[13px] font-medium text-ink">{copy.qr.venueTitle}</span>
+        <p className="text-[12.5px] leading-relaxed text-ink-muted">{copy.qr.venueHint}</p>
+      </div>
+      {hasVenue ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden />
+              {interpolate(copy.qr.venueCaptured, {
+                lat: latitude.toFixed(5),
+                lng: longitude.toFixed(5),
+              })}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={disabled}
+              onClick={() => {
+                setError(null);
+                onChange({ ...value, latitude: null, longitude: null });
+              }}
+            >
+              {copy.qr.venueRemove}
+            </Button>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={`${idPrefix}-venue-radius`}
+              className="text-[12.5px] font-medium text-ink"
+            >
+              {copy.qr.venueRadiusLabel}
+            </label>
+            <Input
+              id={`${idPrefix}-venue-radius`}
+              type="number"
+              inputMode="numeric"
+              min={30}
+              max={5000}
+              step={10}
+              value={value.radiusM}
+              disabled={disabled}
+              onChange={(event) => {
+                setError(null);
+                onChange({ ...value, radiusM: event.target.value });
+              }}
+              className="max-w-[9rem]"
+            />
+            <p className="text-[11.5px] text-ink-subtle">{copy.qr.venueRadiusHint}</p>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            loading={locating}
+            disabled={disabled || locating}
+            onClick={locate}
+          >
+            {!locating ? <MapPin className="h-3.5 w-3.5" aria-hidden /> : null}
+            {locating ? copy.qr.venueLocating : copy.qr.venueUseCurrent}
+          </Button>
+        </div>
+      )}
+      {error ? (
+        <p role="alert" className="text-[12.5px] leading-snug text-danger-700 dark:text-danger-300">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function qrName(qr: QrCodeItem, copy: LoyaltyCopy): string {
   return qr.label?.trim() || interpolate(copy.qr.defaultQrName, { code: qr.publicCode });
@@ -101,12 +260,14 @@ export function QrPosterTab({
 
   const [newLabel, setNewLabel] = useState('');
   const [newLocation, setNewLocation] = useState('');
+  const [newVenue, setNewVenue] = useState<VenueDraft>(EMPTY_VENUE);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [editing, setEditing] = useState<QrCodeItem | null>(null);
   const [editLabel, setEditLabel] = useState('');
   const [editLocation, setEditLocation] = useState('');
+  const [editVenue, setEditVenue] = useState<VenueDraft>(EMPTY_VENUE);
   const [editActive, setEditActive] = useState(true);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -154,17 +315,27 @@ export function QrPosterTab({
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canManage || creating) return;
+    const hasVenue = newVenue.latitude !== null && newVenue.longitude !== null;
+    const radiusM = parseRadius(newVenue.radiusM);
+    if (hasVenue && radiusM === null) {
+      setCreateError(copy.qr.venueRadiusInvalid);
+      return;
+    }
     setCreating(true);
     setCreateError(null);
     try {
       const created = await loyaltyApi.createQr({
         label: newLabel.trim() || null,
         location: newLocation.trim() || null,
+        ...(hasVenue
+          ? { latitude: newVenue.latitude, longitude: newVenue.longitude, radiusM: radiusM ?? 150 }
+          : {}),
       });
       setQrCodes((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
       setSelectedId(created.id);
       setNewLabel('');
       setNewLocation('');
+      setNewVenue({ ...EMPTY_VENUE });
       toast({
         title: copy.qr.createSuccess,
         description: copy.qr.createSuccessDescription,
@@ -184,6 +355,7 @@ export function QrPosterTab({
     setEditing(item);
     setEditLabel(item.label ?? '');
     setEditLocation(item.location ?? '');
+    setEditVenue(venueFromQr(item));
     setEditActive(item.active);
     setEditError(null);
   };
@@ -196,6 +368,19 @@ export function QrPosterTab({
 
   const handleEditSave = async () => {
     if (!editing || !canManage || editSaving) return;
+    const hasVenue = editVenue.latitude !== null && editVenue.longitude !== null;
+    const radiusM = parseRadius(editVenue.radiusM);
+    if (hasVenue && radiusM === null) {
+      setEditError(copy.qr.venueRadiusInvalid);
+      return;
+    }
+    const hadVenue =
+      typeof editing.latitude === 'number' || typeof editing.longitude === 'number';
+    const venuePatch = hasVenue
+      ? { latitude: editVenue.latitude, longitude: editVenue.longitude, radiusM: radiusM ?? 150 }
+      : hadVenue
+        ? { latitude: null, longitude: null }
+        : {};
     setEditSaving(true);
     setEditError(null);
     try {
@@ -203,6 +388,7 @@ export function QrPosterTab({
         label: editLabel.trim() || null,
         location: editLocation.trim() || null,
         active: editActive,
+        ...venuePatch,
       });
       setQrCodes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setEditing(null);
@@ -343,6 +529,13 @@ export function QrPosterTab({
                 />
               </Field>
             </div>
+            <VenueLocationFields
+              idPrefix={`${baseId}-new`}
+              value={newVenue}
+              onChange={setNewVenue}
+              disabled={creating}
+              copy={copy}
+            />
             <div>
               <Button type="submit" variant="primary" size="sm" loading={creating} disabled={creating}>
                 <Plus className="h-4 w-4" aria-hidden />
@@ -436,6 +629,14 @@ export function QrPosterTab({
                       <Users className="h-3.5 w-3.5" aria-hidden />
                       {interpolate(copy.qr.statsJoins, { count: item.joinCount })}
                     </span>
+                    {typeof item.latitude === 'number' && typeof item.longitude === 'number' ? (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5" aria-hidden />
+                        {interpolate(copy.qr.venueActiveBadge, {
+                          radius: item.radiusM ?? 150,
+                        })}
+                      </span>
+                    ) : null}
                     <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11.5px] text-ink-subtle">
                       {copy.qr.publicCode}: {item.publicCode}
                     </span>
@@ -615,6 +816,13 @@ export function QrPosterTab({
               disabled={editSaving}
             />
           </Field>
+          <VenueLocationFields
+            idPrefix={`${baseId}-edit`}
+            value={editVenue}
+            onChange={setEditVenue}
+            disabled={editSaving}
+            copy={copy}
+          />
           <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-surface-2/40 px-3.5 py-3">
             <input
               type="checkbox"

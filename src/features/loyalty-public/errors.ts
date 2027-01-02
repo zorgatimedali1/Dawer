@@ -16,6 +16,7 @@ function codeOf(details: unknown): string | null {
 function mapReason(reason: string | null, code: string | null, t: LoyaltyCopy): string | null {
   if (reason === 'geofence_required') return t.geofenceRequired;
   if (reason === 'geofence_outside') return t.geofenceOutside;
+  if (reason === 'scan_required') return t.scanRequired;
   if (reason === 'otp_expired') return t.otpExpired;
   if (reason === 'otp_invalid') return t.otpInvalid;
   if (reason === 'otp_device_mismatch') return t.otpDeviceMismatch;
@@ -38,6 +39,7 @@ function mapKnownServerMessage(message: string, t: LoyaltyCopy): string | null {
   if (lower.includes('captcha') || lower.includes('turnstile')) return t.captchaFailed;
   if (lower.includes('location verification is required')) return t.geofenceRequired;
   if (lower.includes('need to be at the venue')) return t.geofenceOutside;
+  if (lower.includes('scan the qr code')) return t.scanRequired;
   if (lower.includes('phone verification is temporarily unavailable')) {
     return t.verificationUnavailable;
   }
