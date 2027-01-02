@@ -109,6 +109,8 @@ app.use('/api/email/asset', express.json({ limit: '12mb' }));
 // route can answer with a helpful validation message.
 app.use('/api/settings/logo', express.json({ limit: '2mb' }));
 app.use('/api/settings/wheel-logo', express.json({ limit: '2mb' }));
+// Loyalty poster photo uploads carry up to 1 MB of binary (~1.4 MB base64).
+app.use('/api/loyalty/poster/photo', express.json({ limit: '2mb' }));
 // RFC 6749 §4.3.2 token grants arrive as form-encoded bodies; parse that
 // content type ahead of the global JSON parser.
 app.use('/api/oauth/token', express.urlencoded({ extended: false }));

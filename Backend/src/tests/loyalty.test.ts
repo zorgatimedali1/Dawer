@@ -482,6 +482,97 @@ describe('loyalty QR codes', () => {
     ]);
   });
 
+  it('permanently deletes a QR code only after it has been deactivated', async () => {
+    await api('/program');
+    const created = await createQr({ label: 'Ancien comptoir' });
+
+    const activeDelete = await api(`/qr/${created.id}?permanent=true`, 'DELETE');
+    expect(activeDelete.status).toBe(409);
+    expect(db.query('SELECT id FROM loyalty_qr_codes WHERE id = ?', created.id)).toHaveLength(1);
+
+    const deactivated = await api(`/qr/${created.id}`, 'DELETE');
+    expect(deactivated.status).toBe(200);
+    expect((await readBody(deactivated)).qr.active).toBe(false);
+
+    const removed = await api(`/qr/${created.id}?permanent=true`, 'DELETE');
+    expect(removed.status).toBe(200);
+    expect(await readBody(removed)).toMatchObject({ deleted: true, id: created.id });
+    expect(db.query('SELECT id FROM loyalty_qr_codes WHERE id = ?', created.id)).toHaveLength(0);
+
+    const list = await readBody(await api('/qr'));
+    expect(list.qrCodes).toHaveLength(0);
+
+    const auditActions = db
+      .query<{ action: string }>(
+        `SELECT action FROM audit_logs WHERE business_id = ? AND action LIKE 'loyalty.qr.%' ORDER BY created_at`,
+        alice.businessId,
+      )
+      .map((row) => row.action);
+    expect(auditActions).toEqual([
+      'loyalty.qr.created',
+      'loyalty.qr.deactivated',
+      'loyalty.qr.deleted',
+    ]);
+  });
+
+  it('stores, reads and removes an optional poster photo for owners only', async () => {
+    const PNG_BASE64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await api('/program');
+
+    const initial = await api('/poster/photo');
+    expect(initial.status).toBe(200);
+    expect((await readBody(initial)).photo).toBeNull();
+
+    const staffRead = await api('/poster/photo', 'GET', undefined, staff.token);
+    expect(staffRead.status).toBe(200);
+    const staffWrite = await api(
+      '/poster/photo',
+      'PUT',
+      { mimeType: 'image/png', dataBase64: PNG_BASE64 },
+      staff.token,
+    );
+    expect(staffWrite.status).toBe(403);
+
+    const badMime = await api('/poster/photo', 'PUT', {
+      mimeType: 'image/svg+xml',
+      dataBase64: PNG_BASE64,
+    });
+    expect(badMime.status).toBe(400);
+
+    const saved = await api('/poster/photo', 'PUT', {
+      mimeType: 'image/png',
+      dataBase64: PNG_BASE64,
+    });
+    expect(saved.status).toBe(200);
+    expect((await readBody(saved)).photo).toBe(`data:image/png;base64,${PNG_BASE64}`);
+
+    const stored = db.query<{ mime_type: string; image_data: string }>(
+      'SELECT mime_type, image_data FROM loyalty_poster_photos WHERE business_id = ?',
+      alice.businessId,
+    );
+    expect(stored).toEqual([{ mime_type: 'image/png', image_data: PNG_BASE64 }]);
+
+    const loaded = await api('/poster/photo');
+    expect((await readBody(loaded)).photo).toBe(`data:image/png;base64,${PNG_BASE64}`);
+
+    const removed = await api('/poster/photo', 'DELETE');
+    expect(removed.status).toBe(200);
+    expect((await readBody(removed)).photo).toBeNull();
+    expect((await readBody(await api('/poster/photo'))).photo).toBeNull();
+
+    const auditActions = db
+      .query<{ action: string }>(
+        `SELECT action FROM audit_logs WHERE business_id = ? AND action LIKE 'loyalty.poster_photo.%' ORDER BY created_at`,
+        alice.businessId,
+      )
+      .map((row) => row.action);
+    expect(auditActions).toEqual([
+      'loyalty.poster_photo.updated',
+      'loyalty.poster_photo.deleted',
+    ]);
+  });
+
   it('stores optional venue geofence settings and rejects incomplete or out-of-range coordinates', async () => {
     await api('/program');
     const venue = await createQr({ latitude: 36.8065, longitude: 10.1815, radiusM: 250 });
@@ -2800,7 +2891,7 @@ describe('loyalty operator feature switch', () => {
   });
 });
 
-describe('loyalty migration 0059/0060/0061 parity and additivity', () => {
+describe('loyalty migration 0059/0060/0061/0062 parity and additivity', () => {
   it('applies cleanly to a pre-0059 schema, preserves existing data and matches schema.sql DDL', () => {
     const nodeRequire = createRequire(import.meta.url);
     const { DatabaseSync } = nodeRequire('node:sqlite') as {
@@ -2819,10 +2910,12 @@ describe('loyalty migration 0059/0060/0061 parity and additivity', () => {
     const migrationPath = resolve(here, '../../migrations/0059_loyalty.sql');
     const hardeningPath = resolve(here, '../../migrations/0060_loyalty_antifraud.sql');
     const featurePath = resolve(here, '../../migrations/0061_loyalty_feature.sql');
+    const posterPhotoPath = resolve(here, '../../migrations/0062_loyalty_poster_photo.sql');
     const schemaSql = readFileSync(schemaPath, 'utf8');
     const migrationSql = readFileSync(migrationPath, 'utf8');
     const hardeningSql = readFileSync(hardeningPath, 'utf8');
     const featureSql = readFileSync(featurePath, 'utf8');
+    const posterPhotoSql = readFileSync(posterPhotoPath, 'utf8');
     const marker = '-- QR Loyalty';
     const markerIndex = schemaSql.indexOf(marker);
     expect(markerIndex).toBeGreaterThan(0);
@@ -2868,6 +2961,7 @@ describe('loyalty migration 0059/0060/0061 parity and additivity', () => {
 
     migrated.exec(hardeningSql);
     migrated.exec(featureSql);
+    migrated.exec(posterPhotoSql);
     // Existing data survives and new columns take safe defaults.
     expect(
       migrated
@@ -2929,6 +3023,7 @@ describe('loyalty migration 0059/0060/0061 parity and additivity', () => {
       'loyalty_events',
       'loyalty_notification_outbox',
       'loyalty_otp_challenges',
+      'loyalty_poster_photos',
       'loyalty_programs',
       'loyalty_qr_codes',
       'loyalty_redemptions',

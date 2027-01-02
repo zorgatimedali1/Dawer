@@ -202,6 +202,7 @@ export async function handleQrPatch(
 }
 
 export async function handleQrDelete(
+  request: Request,
   env: Env,
   context: LoyaltyTenantContext,
   id: string,
@@ -209,6 +210,32 @@ export async function handleQrDelete(
   requireOwner(context);
   const existing = await loadQr(env, context.businessId, id);
   if (!existing) throw new ApiError(404, 'QR code not found.');
+  const permanent = new URL(request.url).searchParams.get('permanent') === 'true';
+
+  if (permanent) {
+    if (Number(existing.active) === 1) {
+      throw new ApiError(409, 'Deactivate the QR code before deleting it.');
+    }
+    await env.DB.prepare('DELETE FROM loyalty_qr_codes WHERE id = ? AND business_id = ?')
+      .bind(id, context.businessId)
+      .run();
+
+    await writeAuditLog(env, {
+      businessId: context.businessId,
+      userId: context.user.id,
+      action: 'loyalty.qr.deleted',
+      entityType: 'loyalty_qr_code',
+      entityId: id,
+      metadata: {
+        publicCode: existing.public_code,
+        scanCount: existing.scan_count,
+        joinCount: existing.join_count,
+      },
+    });
+
+    return ok({ deleted: true, id });
+  }
+
   const now = new Date().toISOString();
   await env.DB.prepare(
     `UPDATE loyalty_qr_codes SET active = 0, updated_at = ? WHERE id = ? AND business_id = ?`,

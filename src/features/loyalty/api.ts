@@ -67,6 +67,36 @@ export const loyaltyApi = {
     ).then((res) => res.qr);
   },
 
+  removeQr(id: string): Promise<void> {
+    return apiRequest<WithSuccess<{ deleted: boolean; id: string }>>(
+      'DELETE',
+      `${BASE}/qr/${encodeURIComponent(id)}?permanent=true`,
+    ).then(() => undefined);
+  },
+
+  getPosterPhoto(): Promise<string | null> {
+    return apiRequest<WithSuccess<{ photo: string | null }>>('GET', `${BASE}/poster/photo`).then(
+      (res) => (typeof res.photo === 'string' && res.photo ? res.photo : null),
+    );
+  },
+
+  uploadPosterPhoto(input: { mimeType: string; dataBase64: string }): Promise<string> {
+    return apiRequest<WithSuccess<{ photo: string | null }>>('PUT', `${BASE}/poster/photo`, input).then(
+      (res) => {
+        if (typeof res.photo !== 'string' || !res.photo) {
+          throw new Error('The server did not return the poster photo.');
+        }
+        return res.photo;
+      },
+    );
+  },
+
+  deletePosterPhoto(): Promise<void> {
+    return apiRequest<WithSuccess<{ photo: null }>>('DELETE', `${BASE}/poster/photo`).then(
+      () => undefined,
+    );
+  },
+
   listCards(params?: { query?: string; status?: CardFilterStatus; limit?: number }): Promise<LoyaltyCard[]> {
     const query = params?.query ?? '';
     const status = params?.status && params.status !== 'all' ? params.status : undefined;

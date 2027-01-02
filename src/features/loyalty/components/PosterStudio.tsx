@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import QRCode from 'qrcode';
-import { Download, Image as ImageIcon, Printer } from 'lucide-react';
+import { Download, Image as ImageIcon, ImagePlus, Printer, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ToastItem } from '@/components/ui/toast';
+import { loyaltyApi } from '../api';
 import { FALLBACK_DESIGN } from '../constants';
 import { interpolate, type LoyaltyCopy } from '../copy';
 import { downloadPngBlob, downloadSvgFile, renderSvgToPngBlob } from '../download';
 import { errorText, publicCardUrl } from '../format';
+import { preparePosterPhoto } from '../image';
 import { buildPosterSvg, escapeXml, posterDimensions } from '../poster';
 import type {
   ContentLocale,
-  DesignData,
   LoyaltyBusiness,
   LoyaltyProgram,
   PosterTemplateInfo,
@@ -57,6 +58,16 @@ function posterTheme(themes: ThemePreset[], program: LoyaltyProgram): ThemePrese
   );
 }
 
+function photoErrorMessage(cause: unknown, copy: LoyaltyCopy): string {
+  if (cause instanceof Error) {
+    if (cause.message === 'photo-unsupported') return copy.poster.photoUnsupported;
+    if (cause.message === 'photo-too-large') return copy.poster.photoTooLarge;
+    if (cause.message === 'photo-invalid') return copy.poster.photoProcessError;
+    if (cause.message) return cause.message;
+  }
+  return copy.poster.photoError;
+}
+
 export function PosterStudio({
   program,
   business,
@@ -73,8 +84,69 @@ export function PosterStudio({
   const [pngScale, setPngScale] = useState<'2' | '3'>('2');
   const [pngBusy, setPngBusy] = useState(false);
   const [qrState, setQrState] = useState<QrRenderState | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoLoading, setPhotoLoading] = useState(true);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoInputId = useId();
 
   const cardUrl = qr ? publicCardUrl(qr.publicCode) : '';
+
+  useEffect(() => {
+    let cancelled = false;
+    loyaltyApi
+      .getPosterPhoto()
+      .then((saved) => {
+        if (!cancelled) setPhoto(saved);
+      })
+      .catch(() => {
+        // The photo is optional: keep the studio usable even if it fails to load.
+      })
+      .finally(() => {
+        if (!cancelled) setPhotoLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handlePhotoSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || photoBusy) return;
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      const prepared = await preparePosterPhoto(file);
+      const saved = await loyaltyApi.uploadPosterPhoto(prepared);
+      setPhoto(saved);
+      toast({ title: copy.poster.photoUploadSuccess, tone: 'success' });
+    } catch (cause) {
+      const message = photoErrorMessage(cause, copy);
+      setPhotoError(message);
+      toast({ title: copy.poster.photoError, description: message, tone: 'danger' });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (photoBusy || !photo) return;
+    setPhotoBusy(true);
+    setPhotoError(null);
+    try {
+      await loyaltyApi.deletePosterPhoto();
+      setPhoto(null);
+      toast({ title: copy.poster.photoRemoveSuccess, tone: 'success' });
+    } catch (cause) {
+      const message = errorText(cause, copy.poster.photoRemoveError);
+      setPhotoError(message);
+      toast({ title: copy.poster.photoRemoveError, description: message, tone: 'danger' });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!cardUrl) return undefined;
@@ -120,8 +192,9 @@ export function PosterStudio({
       textColor: theme.textColor,
       mutedColor: theme.mutedColor,
       qrSvg,
+      photoHref: photo,
     });
-  }, [qrSvg, templateKey, locale, business.name, business.logo, program, theme]);
+  }, [qrSvg, templateKey, locale, business.name, business.logo, program, theme, photo]);
 
   const posterDataUri = useMemo(
     () => (posterSvg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(posterSvg)}` : ''),
@@ -274,6 +347,77 @@ window.addEventListener('load', function () {
               size="sm"
               aria-label={copy.poster.localeLabel}
             />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-col gap-1">
+            <p className="text-[13px] font-medium text-ink">{copy.poster.photoLabel}</p>
+            <p className="text-[12px] leading-snug text-ink-muted">{copy.poster.photoHint}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2/40 p-3">
+            {photo ? (
+              <img
+                src={photo}
+                alt=""
+                className="h-16 w-24 shrink-0 rounded-md border border-line object-cover"
+              />
+            ) : (
+              <div
+                className="flex h-16 w-24 shrink-0 items-center justify-center rounded-md border border-dashed border-line-strong bg-surface text-ink-subtle"
+                aria-hidden
+              >
+                <ImagePlus className="h-5 w-5" />
+              </div>
+            )}
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={photoInputRef}
+                  id={photoInputId}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  aria-label={photo ? copy.poster.photoChange : copy.poster.photoAdd}
+                  disabled={photoBusy || photoLoading}
+                  onChange={(event) => void handlePhotoSelected(event)}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={photoBusy}
+                  disabled={photoBusy || photoLoading}
+                  onClick={() => photoInputRef.current?.click()}
+                >
+                  <ImagePlus className="h-3.5 w-3.5" aria-hidden />
+                  {photo ? copy.poster.photoChange : copy.poster.photoAdd}
+                </Button>
+                {photo ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={photoBusy}
+                    onClick={() => void handleRemovePhoto()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    {copy.poster.photoRemove}
+                  </Button>
+                ) : null}
+              </div>
+              {photoLoading ? (
+                <span className="text-[12px] text-ink-subtle">{copy.poster.photoLoading}</span>
+              ) : null}
+              {photoError ? (
+                <p
+                  role="alert"
+                  className="text-[12px] leading-snug text-danger-700 dark:text-danger-300"
+                >
+                  {photoError}
+                </p>
+              ) : null}
+            </div>
           </div>
         </div>
 

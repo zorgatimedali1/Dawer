@@ -1007,6 +1007,13 @@ CREATE TABLE IF NOT EXISTS loyalty_qr_codes (
 CREATE INDEX IF NOT EXISTS idx_loyalty_qr_codes_business
   ON loyalty_qr_codes(business_id, active, created_at);
 
+CREATE TABLE IF NOT EXISTS loyalty_poster_photos (
+  business_id TEXT PRIMARY KEY REFERENCES businesses(id) ON DELETE CASCADE,
+  mime_type TEXT NOT NULL,
+  image_data TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS loyalty_cards (
   id TEXT PRIMARY KEY,
   business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,

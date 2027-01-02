@@ -8,6 +8,11 @@ import { handleProgramGet, handleProgramPut } from './handlers/program';
 import { handleThemes } from './handlers/design';
 import { handleQrCreate, handleQrDelete, handleQrList, handleQrPatch } from './handlers/qr';
 import {
+  handlePosterPhotoDelete,
+  handlePosterPhotoGet,
+  handlePosterPhotoPut,
+} from './handlers/poster';
+import {
   handleCardAdjust,
   handleCardCancelReward,
   handleCardDetail,
@@ -87,7 +92,22 @@ const ROUTES: Route[] = [
   {
     method: 'DELETE',
     pattern: ['qr', ':id'],
-    handler: (_request, env, context, params) => handleQrDelete(env, context, params.id),
+    handler: (request, env, context, params) => handleQrDelete(request, env, context, params.id),
+  },
+  {
+    method: 'GET',
+    pattern: ['poster', 'photo'],
+    handler: (_request, env, context) => handlePosterPhotoGet(env, context),
+  },
+  {
+    method: 'PUT',
+    pattern: ['poster', 'photo'],
+    handler: (request, env, context) => handlePosterPhotoPut(request, env, context),
+  },
+  {
+    method: 'DELETE',
+    pattern: ['poster', 'photo'],
+    handler: (_request, env, context) => handlePosterPhotoDelete(env, context),
   },
   {
     method: 'GET',

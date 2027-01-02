@@ -74,6 +74,25 @@ describe('loyalty poster helpers', () => {
     }
   });
 
+  it('embeds a sanitized poster photo in every template and rejects unsafe URLs', () => {
+    const photo = 'data:image/jpeg;base64,AAAA';
+    for (const templateKey of [
+      'counter_standee_a5',
+      'table_tent_a5',
+      'round_sticker',
+      'social_square',
+    ]) {
+      const svg = buildPosterSvg({ ...baseInput, templateKey, photoHref: photo });
+      expect(svg).toContain(`href="${photo}"`);
+    }
+
+    const unsafe = buildPosterSvg({
+      ...baseInput,
+      photoHref: 'javascript:alert(1)',
+    });
+    expect(unsafe).not.toContain('javascript:');
+  });
+
   it('renders right-to-left Arabic posters and English posters', () => {
     const arabic = buildPosterSvg({ ...baseInput, locale: 'ar-TN' });
     expect(arabic).toContain('direction="rtl"');

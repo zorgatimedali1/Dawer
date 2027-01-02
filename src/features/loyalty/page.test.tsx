@@ -214,6 +214,9 @@ function installFetch(overrides: Record<string, Handler> = {}) {
     if (key === 'GET /api/loyalty/qr') {
       return jsonResponse({ success: true, qrCodes: [QR] });
     }
+    if (key === 'GET /api/loyalty/poster/photo') {
+      return jsonResponse({ success: true, photo: null });
+    }
     if (key === 'GET /api/loyalty/cards') {
       return jsonResponse({ success: true, cards: [CARD] });
     }
@@ -610,6 +613,63 @@ describe('Loyalty workspace', () => {
         'Cette récompense a été débloquée par votre propre ajustement : un autre propriétaire ou manager doit la valider.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('permanently deletes an inactive QR code only after confirmation', async () => {
+    const inactiveQr: QrCodeItem = { ...QR, active: false, label: 'Ancien comptoir' };
+    const { requests } = installFetch({
+      'GET /api/loyalty/qr': () =>
+        jsonResponse({ success: true, qrCodes: [inactiveQr] }),
+      'DELETE /api/loyalty/qr/qr-1': () =>
+        jsonResponse({ success: true, deleted: true, id: 'qr-1' }),
+    });
+    renderLoyalty('/dashboard/loyalty/qr');
+    const user = userEvent.setup();
+
+    expect(await screen.findByText('Ancien comptoir')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Supprimer définitivement ce QR code ?' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Supprimer définitivement' }));
+
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (request) =>
+            request.method === 'DELETE' &&
+            request.url === '/api/loyalty/qr/qr-1?permanent=true',
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByText('Aucun QR code')).toBeInTheDocument();
+  });
+
+  it('loads and removes the saved poster photo from the poster studio', async () => {
+    const { requests } = installFetch({
+      'GET /api/loyalty/poster/photo': () =>
+        jsonResponse({ success: true, photo: 'data:image/jpeg;base64,AAAA' }),
+      'DELETE /api/loyalty/poster/photo': () =>
+        jsonResponse({ success: true, photo: null }),
+    });
+    renderLoyalty('/dashboard/loyalty/qr');
+    const user = userEvent.setup();
+
+    expect(
+      await screen.findByText('Photo de l’affiche (facultatif)'),
+    ).toBeInTheDocument();
+    const removeButton = await screen.findByRole('button', { name: 'Retirer la photo' });
+    await user.click(removeButton);
+
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (request) =>
+            request.method === 'DELETE' && request.url === '/api/loyalty/poster/photo',
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByRole('button', { name: 'Ajouter une photo' })).toBeInTheDocument();
   });
 
   it('captures the venue location and radius when creating and editing a QR code', async () => {

@@ -19,6 +19,7 @@ import {
   QrCode,
   RefreshCw,
   ScanLine,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -275,6 +276,9 @@ export function QrPosterTab({
   const [deactivateTarget, setDeactivateTarget] = useState<QrCodeItem | null>(null);
   const [deactivateBusy, setDeactivateBusy] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<QrCodeItem | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reactivatingId, setReactivatingId] = useState<string | null>(null);
 
   const seq = useRef(0);
@@ -417,6 +421,26 @@ export function QrPosterTab({
       toast({ title: copy.qr.deactivateError, description: message, tone: 'danger' });
     } finally {
       setDeactivateBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget || deleteBusy) return;
+    const targetId = deleteTarget.id;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await loyaltyApi.removeQr(targetId);
+      setQrCodes((prev) => prev.filter((item) => item.id !== targetId));
+      setSelectedId((current) => (current === targetId ? null : current));
+      setDeleteTarget(null);
+      toast({ title: copy.qr.deleteSuccess, tone: 'success' });
+    } catch (cause) {
+      const message = errorText(cause, copy.qr.deleteError);
+      setDeleteError(message);
+      toast({ title: copy.qr.deleteError, description: message, tone: 'danger' });
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -695,16 +719,31 @@ export function QrPosterTab({
                             {copy.qr.deactivate}
                           </Button>
                         ) : (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            loading={reactivatingId === item.id}
-                            onClick={() => void handleReactivate(item)}
-                          >
-                            <Power className="h-3.5 w-3.5" aria-hidden />
-                            {copy.qr.reactivate}
-                          </Button>
+                          <>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              loading={reactivatingId === item.id}
+                              onClick={() => void handleReactivate(item)}
+                            >
+                              <Power className="h-3.5 w-3.5" aria-hidden />
+                              {copy.qr.reactivate}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="text-danger-700 hover:bg-danger-50 hover:text-danger-800 dark:text-danger-300 dark:hover:bg-danger-900/30 dark:hover:text-danger-200"
+                              onClick={() => {
+                                setDeleteTarget(item);
+                                setDeleteError(null);
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                              {copy.qr.deleteQr}
+                            </Button>
+                          </>
                         )}
                       </>
                     ) : null}
@@ -862,6 +901,36 @@ export function QrPosterTab({
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span className="min-w-0 break-words">{deactivateError}</span>
+          </p>
+        ) : null}
+      </ConfirmModal>
+
+      <ConfirmModal
+        open={deleteTarget !== null}
+        title={copy.qr.deleteTitle}
+        description={
+          deleteTarget
+            ? interpolate(copy.qr.deleteBody, { name: qrName(deleteTarget, copy) })
+            : undefined
+        }
+        confirmLabel={deleteBusy ? copy.qr.deleting : copy.qr.deleteConfirm}
+        cancelLabel={copy.common.cancel}
+        loading={deleteBusy}
+        onConfirm={() => void handleDelete()}
+        onClose={() => {
+          if (!deleteBusy) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        {deleteError ? (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-danger-600/30 bg-danger-50 px-3 py-2.5 text-[13px] leading-snug text-danger-800 dark:bg-danger-900/25 dark:text-danger-200"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{deleteError}</span>
           </p>
         ) : null}
       </ConfirmModal>
