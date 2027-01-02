@@ -215,8 +215,10 @@ export interface RedemptionListItem {
   customerFirstName: string;
   customerPhoneMasked: string;
   cardBalance: number;
+  cardTargetStamps: number;
   cardStatus: string;
   codeActive: boolean;
+  pendingSource?: 'card' | 'redemption';
 }
 
 export interface RedemptionsResponse {

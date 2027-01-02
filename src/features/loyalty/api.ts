@@ -108,11 +108,14 @@ export const loyaltyApi = {
     }));
   },
 
-  validateRedemption(code: string): Promise<RedemptionValidateResult> {
+  validateRedemption(
+    input: string | { code: string } | { cardId: string },
+  ): Promise<RedemptionValidateResult> {
+    const body = typeof input === 'string' ? { code: input } : input;
     return apiRequest<WithSuccess<RedemptionValidateResult>>(
       'POST',
       `${BASE}/redemptions/validate`,
-      { code },
+      body,
     ).then((res) => ({ redemption: res.redemption, card: res.card }));
   },
 

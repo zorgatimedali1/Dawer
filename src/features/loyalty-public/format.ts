@@ -75,25 +75,6 @@ export function formatDateTime(iso: string | null | undefined, locale: LoyaltyLo
   }
 }
 
-export function formatRedemptionCode(code: string): string {
-  const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (clean.length <= 4) return clean;
-  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
-}
-
-export function secondsUntil(iso: string, nowMs: number = Date.now()): number {
-  const target = Date.parse(iso);
-  if (Number.isNaN(target)) return 0;
-  return Math.max(0, Math.ceil((target - nowMs) / 1000));
-}
-
-export function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const minutes = Math.floor(safe / 60);
-  const seconds = safe % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
 export function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';

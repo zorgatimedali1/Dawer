@@ -120,25 +120,6 @@ export interface CreditResponse {
   replayed: boolean;
 }
 
-export interface PublicRedemption {
-  id: string;
-  rewardTitle: string;
-  status: string;
-  issuedAt: string;
-  codeExpiresAt: string;
-  expiresAt: string;
-  redeemedAt: string | null;
-  createdAt: string;
-}
-
-export interface RedemptionResponse {
-  code: string;
-  codeExpiresAt: string;
-  expiresAt: string;
-  redemption: PublicRedemption;
-  card: LoyaltyCard;
-}
-
 export interface JoinInput {
   firstName: string;
   phone: string;
@@ -174,11 +155,4 @@ export interface Palette {
   textColor: string;
   mutedColor: string;
   stampIcon: LoyaltyStampIcon;
-}
-
-export interface RedemptionState {
-  code: string;
-  codeExpiresAt: string;
-  expiresAt: string;
-  expired: boolean;
 }

@@ -9,7 +9,6 @@ type TotalsRow = {
   reward_ready_cards: number | null;
   lifetime_stamps: number | null;
   total_redemptions: number | null;
-  pending_redemptions: number | null;
 };
 
 type CountRow = { total: number | null };
@@ -29,13 +28,10 @@ export async function handleLoyaltyKpis(
               COALESCE(SUM(CASE WHEN status = 'reward_ready' THEN 1 ELSE 0 END), 0) AS reward_ready_cards,
               COALESCE(SUM(lifetime_stamps), 0) AS lifetime_stamps,
               (SELECT COUNT(*) FROM loyalty_redemptions r
-                WHERE r.business_id = ? AND r.status = 'redeemed') AS total_redemptions,
-              (SELECT COUNT(*) FROM loyalty_redemptions r
-                WHERE r.business_id = ? AND r.status = 'issued'
-                  AND r.code_expires_at > ?) AS pending_redemptions
+                WHERE r.business_id = ? AND r.status = 'redeemed') AS total_redemptions
        FROM loyalty_cards WHERE business_id = ?`,
     )
-      .bind(businessId, businessId, now.toISOString(), businessId)
+      .bind(businessId, businessId)
       .first<TotalsRow>(),
     env.DB.prepare(
       `SELECT COALESCE(SUM(scan_count), 0) AS total FROM loyalty_qr_codes WHERE business_id = ?`,
@@ -77,7 +73,8 @@ export async function handleLoyaltyKpis(
       rewardReadyCards: Number(totals?.reward_ready_cards ?? 0),
       lifetimeStamps: Number(totals?.lifetime_stamps ?? 0),
       totalRedemptions,
-      pendingRedemptions: Number(totals?.pending_redemptions ?? 0),
+      // Pending rewards are the cards waiting for handover at the counter.
+      pendingRedemptions: Number(totals?.reward_ready_cards ?? 0),
       rewardsUnlocked: eventCounts.reward_issued ?? 0,
       rewardsExpired: eventCounts.expire ?? 0,
       rewardsCancelled: eventCounts.cancel_reward ?? 0,

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -573,7 +573,12 @@ describe('LoyaltyPublicPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Votre récompense est prête !' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Afficher mon code' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Afficher mon code' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Le commerçant valide la remise depuis son espace. Votre carte repart ensuite automatiquement à 0 tampon.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText('8 / 8 tampons')).toBeInTheDocument();
     expect(screen.getByText('Bravo ! Votre récompense est débloquée !')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ajouter un tampon' })).not.toBeInTheDocument();
@@ -797,10 +802,9 @@ describe('LoyaltyPublicPage', () => {
     expect(screen.getByRole('button', { name: 'Ajouter un tampon' })).toBeDisabled();
   });
 
-  it('generates a reward code, shows the countdown and copies the plain code', async () => {
+  it('shows handover instructions on a reward-ready card without generating a code', async () => {
     window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
     const rewardExpiresAt = new Date(Date.now() + 20 * 24 * 3600 * 1000).toISOString();
-    const codeExpiresAt = new Date(Date.now() + 9 * 60 * 1000).toISOString();
     const ready = makeCard({
       balance: 8,
       stampsRemaining: 0,
@@ -809,7 +813,6 @@ describe('LoyaltyPublicPage', () => {
       rewardReady: true,
       rewardExpiresAt,
     });
-    const writeText = vi.fn().mockResolvedValue(undefined);
     const { requests } = installFetch({
       'GET /api/public/loyalty/AB12CD': configHandler,
       'GET /api/public/loyalty/AB12CD/card': () =>
@@ -821,55 +824,23 @@ describe('LoyaltyPublicPage', () => {
           qr: QR,
           turnstileSiteKey: null,
         }),
-      'POST /api/public/loyalty/AB12CD/redemption': () =>
-        jsonResponse({
-          success: true,
-          code: 'ABCDEFGH',
-          codeExpiresAt,
-          expiresAt: rewardExpiresAt,
-          redemption: {
-            id: 'red-1',
-            rewardTitle: PROGRAM.rewardTitle,
-            status: 'issued',
-            issuedAt: new Date().toISOString(),
-            codeExpiresAt,
-            expiresAt: rewardExpiresAt,
-            redeemedAt: null,
-            createdAt: new Date().toISOString(),
-          },
-          card: ready,
-        }),
     });
     renderPage();
-    const user = userEvent.setup();
-    // userEvent installs its own clipboard stub during setup; override it so
-    // the test can assert the exact plain code passed to the Clipboard API.
-    Object.defineProperty(window.navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    });
 
     await screen.findByRole('heading', { name: 'Votre récompense est prête !' });
-    await user.click(screen.getByRole('button', { name: 'Afficher mon code' }));
-
-    expect(await screen.findByText('ABCD-EFGH')).toBeInTheDocument();
+    expect(screen.getByText('Une boisson offerte')).toBeInTheDocument();
     expect(
-      screen.getByText(/Montrez ce code au commerçant pour récupérer votre récompense\./),
+      screen.getByText(
+        'Le commerçant valide la remise depuis son espace. Votre carte repart ensuite automatiquement à 0 tampon.',
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Code valable encore \d{2}:\d{2}/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Copier le code' }));
-    expect(await screen.findByText('Copié !')).toBeInTheDocument();
-    expect(writeText).toHaveBeenCalledWith('ABCDEFGH');
-    const redemptionRequest = requests.find((request) => request.path.endsWith('/redemption'));
-    expect(redemptionRequest?.body).toMatchObject({ token: 'tok' });
+    expect(screen.queryByRole('button', { name: 'Afficher mon code' })).not.toBeInTheDocument();
+    expect(requests.some((request) => request.path.endsWith('/redemption'))).toBe(false);
   });
 
-  it('shows an expired code state and generates a fresh code on demand', async () => {
+  it('refreshes the card when returning to the tab after the merchant hands over the reward', async () => {
     window.localStorage.setItem(tokenStorageKey('AB12CD'), 'tok');
     const rewardExpiresAt = new Date(Date.now() + 20 * 24 * 3600 * 1000).toISOString();
-    const expiredAt = new Date(Date.now() - 1000).toISOString();
-    const freshExpiry = new Date(Date.now() + 9 * 60 * 1000).toISOString();
     const ready = makeCard({
       balance: 8,
       stampsRemaining: 0,
@@ -878,54 +849,39 @@ describe('LoyaltyPublicPage', () => {
       rewardReady: true,
       rewardExpiresAt,
     });
-    let redemptionCalls = 0;
+    const reset = makeCard({
+      balance: 0,
+      stampsRemaining: 8,
+      lifetimeStamps: 8,
+      status: 'active',
+      rewardReady: false,
+    });
+    let cardCalls = 0;
     installFetch({
       'GET /api/public/loyalty/AB12CD': configHandler,
-      'GET /api/public/loyalty/AB12CD/card': () =>
-        jsonResponse({
+      'GET /api/public/loyalty/AB12CD/card': () => {
+        cardCalls += 1;
+        return jsonResponse({
           success: true,
-          card: ready,
+          card: cardCalls === 1 ? ready : reset,
           program: PROGRAM,
           business: BUSINESS,
           qr: QR,
           turnstileSiteKey: null,
-        }),
-      'POST /api/public/loyalty/AB12CD/redemption': () => {
-        redemptionCalls += 1;
-        const code = redemptionCalls === 1 ? 'ABCDEFGH' : 'WXYZ2345';
-        const codeExpiresAt = redemptionCalls === 1 ? expiredAt : freshExpiry;
-        return jsonResponse({
-          success: true,
-          code,
-          codeExpiresAt,
-          expiresAt: rewardExpiresAt,
-          redemption: {
-            id: `red-${redemptionCalls}`,
-            rewardTitle: PROGRAM.rewardTitle,
-            status: 'issued',
-            issuedAt: new Date().toISOString(),
-            codeExpiresAt,
-            expiresAt: rewardExpiresAt,
-            redeemedAt: null,
-            createdAt: new Date().toISOString(),
-          },
-          card: ready,
         });
       },
     });
     renderPage();
-    const user = userEvent.setup();
 
     await screen.findByRole('heading', { name: 'Votre récompense est prête !' });
-    await user.click(screen.getByRole('button', { name: 'Afficher mon code' }));
+    fireEvent.focus(window);
 
-    expect(await screen.findByText('Code expiré')).toBeInTheDocument();
-    expect(screen.queryByText('ABCD-EFGH')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Générer un nouveau code' }));
-    expect(await screen.findByText('WXYZ-2345')).toBeInTheDocument();
-    expect(screen.getByText(/Code valable encore \d{2}:\d{2}/)).toBeInTheDocument();
-    expect(redemptionCalls).toBe(2);
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Votre récompense est prête !' })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText('0 / 8 tampons')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ajouter un tampon' })).toBeInTheDocument();
+    expect(cardCalls).toBeGreaterThanOrEqual(2);
   });
 
   it('sets RTL and Arabic copy for ?lang=ar-TN, and switches back to French', async () => {

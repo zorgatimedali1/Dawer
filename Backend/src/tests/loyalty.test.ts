@@ -1508,6 +1508,171 @@ describe('loyalty reward lifecycle', () => {
     });
   });
 
+  it('lists reward-ready cards automatically and redeems the reward by card id', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 30,
+      redemptionTtlMinutes: 10,
+    });
+    const joined = await joinAndCredit(code, 2);
+    const cardId = joined.cardId;
+
+    // The card appears in the pending list without any customer code request.
+    const pending = await readBody(await api('/redemptions?status=pending'));
+    expect(pending.redemptions).toHaveLength(1);
+    expect(pending.redemptions[0]).toMatchObject({
+      id: cardId,
+      cardId,
+      rewardTitle: 'Un café offert',
+      status: 'issued',
+      codeActive: true,
+      cardBalance: 2,
+      cardTargetStamps: 2,
+      cardStatus: 'reward_ready',
+      customerFirstName: 'Amira',
+      issuedAt: FIXED_NOW,
+      expiresAt: '2026-04-09T10:00:00.000Z',
+      pendingSource: 'card',
+    });
+    expect(pending.redemptions[0]).not.toHaveProperty('code');
+    expect(pending.redemptions[0]).not.toHaveProperty('codeHash');
+
+    const beforeKpis = await readBody(await api('/kpis'));
+    expect(beforeKpis.kpis).toMatchObject({
+      pendingRedemptions: 1,
+      totalRedemptions: 0,
+    });
+
+    // Cross-tenant validation is rejected; missing/ambiguous payloads are 400.
+    expect((await api('/redemptions/validate', 'POST', { cardId }, bob.token)).status).toBe(404);
+    expect((await api('/redemptions/validate', 'POST', {})).status).toBe(400);
+    expect(
+      (await api('/redemptions/validate', 'POST', { cardId, code: 'ABCDEFGH' })).status,
+    ).toBe(400);
+
+    // Staff hands over the reward with one click from the pending list.
+    const validated = await api('/redemptions/validate', 'POST', { cardId }, staff.token);
+    expect(validated.status).toBe(200);
+    expectNoStore(validated);
+    const validatedBody = await readBody(validated);
+    expect(validatedBody.card).toMatchObject({
+      id: cardId,
+      firstName: 'Amira',
+      balance: 0,
+      status: 'active',
+      rewardReady: false,
+      lifetimeStamps: 2,
+      rewardUnlockedAt: null,
+      rewardExpiresAt: null,
+      stampsRemaining: 2,
+    });
+    expect(validatedBody.redemption).toMatchObject({
+      rewardTitle: 'Un café offert',
+      status: 'redeemed',
+      redeemedAt: FIXED_NOW,
+      expiresAt: '2026-04-09T10:00:00.000Z',
+    });
+
+    const redeemEvents = db.query<any>(
+      `SELECT * FROM loyalty_events WHERE business_id = ? AND card_id = ? AND type = 'redeem'`,
+      alice.businessId,
+      cardId,
+    );
+    expect(redeemEvents).toHaveLength(1);
+    expect(redeemEvents[0].delta).toBe(-2);
+    expect(JSON.parse(redeemEvents[0].metadata)).toMatchObject({
+      rewardTitle: 'Un café offert',
+    });
+
+    // Pending is now empty, history holds the redeemed reward, KPIs update.
+    const pendingAfter = await readBody(await api('/redemptions?status=pending'));
+    expect(pendingAfter.redemptions).toEqual([]);
+    const history = await readBody(await api('/redemptions?status=history'));
+    expect(history.redemptions).toHaveLength(1);
+    expect(history.redemptions[0]).toMatchObject({
+      cardId,
+      status: 'redeemed',
+      codeActive: false,
+      pendingSource: 'redemption',
+      customerFirstName: 'Amira',
+    });
+    const afterKpis = await readBody(await api('/kpis'));
+    expect(afterKpis.kpis).toMatchObject({
+      pendingRedemptions: 0,
+      totalRedemptions: 1,
+      lifetimeStamps: 2,
+    });
+
+    // A second click cannot redeem the same reward twice.
+    const duplicate = await api('/redemptions/validate', 'POST', { cardId });
+    expect(duplicate.status).toBe(409);
+    expect(
+      db.query<any>(
+        `SELECT COUNT(*) AS count FROM loyalty_events
+         WHERE business_id = ? AND card_id = ? AND type = 'redeem'`,
+        alice.businessId,
+        cardId,
+      )[0].count,
+    ).toBe(1);
+
+    // The reset card can start collecting stamps for the next reward.
+    const afterReset = await credit(code, joined.token, {
+      requestId: 'card-redeem-next-request',
+    });
+    expect(afterReset.response.status).toBe(200);
+    expect(afterReset.body.card).toMatchObject({ balance: 1, status: 'active' });
+  });
+
+  it('rejects card-id validation for an expired reward and for the manager who unlocked it', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIXED_NOW));
+    await api('/program');
+    const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10, rewardExpiryDays: 1 });
+    const expiring = await joinAndCredit(code, 2, { phone: '23123456' });
+    vi.setSystemTime(new Date('2026-03-11T10:00:01.000Z'));
+    const expired = await api('/redemptions/validate', 'POST', { cardId: expiring.cardId });
+    expect(expired.status).toBe(409);
+    expect((await readBody(expired)).message).toMatch(/no longer available/i);
+    expect(
+      db.query<any>('SELECT status FROM loyalty_cards WHERE id = ?', expiring.cardId)[0].status,
+    ).toBe('active');
+
+    vi.setSystemTime(new Date(FIXED_NOW));
+    const { code: secondCode } = await setupPublic({
+      targetStamps: 2,
+      creditLimit: 10,
+      rewardExpiryDays: 30,
+    });
+    const joined = await joinOk(secondCode, { phone: '24123456' });
+    const adjust = await api(
+      `/cards/${joined.card.id}/adjust`,
+      'POST',
+      { delta: 2, reason: 'Geste commercial', idempotencyKey: 'unlock-self-card' },
+      manager.token,
+    );
+    expect(adjust.status).toBe(200);
+    const self = await api(
+      '/redemptions/validate',
+      'POST',
+      { cardId: joined.card.id },
+      manager.token,
+    );
+    expect(self.status).toBe(403);
+    expect((await readBody(self)).details).toEqual({ reason: 'self_redemption' });
+    const validated = await api(
+      '/redemptions/validate',
+      'POST',
+      { cardId: joined.card.id },
+      staff.token,
+    );
+    expect(validated.status).toBe(200);
+    expect((await readBody(validated)).card).toMatchObject({ balance: 0, status: 'active' });
+  });
+
   it('cancels a pending reward atomically and blocks cancellation when none is pending', async () => {
     await api('/program');
     const { code } = await setupPublic({ targetStamps: 2, creditLimit: 10 });

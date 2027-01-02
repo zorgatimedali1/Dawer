@@ -6,7 +6,6 @@ import type {
   JoinInput,
   JoinResult,
   PublicLoyaltyConfig,
-  RedemptionResponse,
   VerifyJoinInput,
 } from './types';
 
@@ -134,13 +133,6 @@ export function creditLoyalty(code: string, input: CreditInput): Promise<CreditR
   return publicRequest<CreditResponse>(code, '/credit', {
     method: 'POST',
     body: JSON.stringify(body),
-  });
-}
-
-export function generateRedemption(code: string, token: string): Promise<RedemptionResponse> {
-  return publicRequest<RedemptionResponse>(code, '/redemption', {
-    method: 'POST',
-    body: JSON.stringify({ token }),
   });
 }
 

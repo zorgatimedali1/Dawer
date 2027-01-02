@@ -149,8 +149,10 @@ const REDEMPTION: RedemptionListItem = {
   customerFirstName: 'Amine',
   customerPhoneMasked: '••••••78',
   cardBalance: 8,
+  cardTargetStamps: 8,
   cardStatus: 'reward_ready',
   codeActive: true,
+  pendingSource: 'card',
 };
 
 const TEMPLATE: LoyaltyTemplate = {
@@ -332,10 +334,10 @@ describe('Loyalty workspace', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Validation des récompenses' }),
     ).toBeInTheDocument();
-    expect(await screen.findByText('Codes en attente')).toBeInTheDocument();
+    expect(await screen.findByText('Récompenses à remettre')).toBeInTheDocument();
   });
 
-  it('validates a reward code from the rewards page and refreshes the list', async () => {
+  it('hands over a reward from the pending list with confirmation and refreshes', async () => {
     let redemptionCalls = 0;
     const result: RedemptionValidateResult = {
       redemption: {
@@ -382,23 +384,25 @@ describe('Loyalty workspace', () => {
     renderLoyalty('/dashboard/loyalty/rewards');
     const user = userEvent.setup();
 
-    expect(await screen.findByText('Codes en attente')).toBeInTheDocument();
+    expect(await screen.findByText('Récompenses à remettre')).toBeInTheDocument();
     expect(screen.getByText('Amine')).toBeInTheDocument();
     expect(screen.getByText('••••••78')).toBeInTheDocument();
+    expect(screen.getByText('8 / 8')).toBeInTheDocument();
 
-    const codeInput = screen.getByLabelText(/Code de récompense/);
-    await user.type(codeInput, 'ab12cd34');
-    await user.click(screen.getByRole('button', { name: /Valider le code/ }));
+    await user.click(screen.getByRole('button', { name: /Remettre la récompense/ }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Remettre la récompense ?' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirmer la remise' }));
 
     expect(
       await screen.findByText(/Récompense « Une boisson offerte » validée pour Amine/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Nouveau solde : 0 \/ 8 tampons/)).toBeInTheDocument();
     const validateRequest = requests.find(
       (request) =>
         request.method === 'POST' && request.url === '/api/loyalty/redemptions/validate',
     );
-    expect(validateRequest?.body).toEqual({ code: 'ab12cd34' });
+    expect(validateRequest?.body).toEqual({ cardId: 'card-1' });
     await waitFor(() => expect(redemptionCalls).toBeGreaterThanOrEqual(2));
   });
 
@@ -597,9 +601,9 @@ describe('Loyalty workspace', () => {
     renderLoyalty('/dashboard/loyalty/rewards');
     const user = userEvent.setup();
 
-    await screen.findByText('Codes en attente');
-    await user.type(screen.getByLabelText(/Code de récompense/), 'AB12CD34');
-    await user.click(screen.getByRole('button', { name: /Valider le code/ }));
+    await screen.findByText('Récompenses à remettre');
+    await user.click(screen.getByRole('button', { name: /Remettre la récompense/ }));
+    await user.click(await screen.findByRole('button', { name: 'Confirmer la remise' }));
 
     expect(
       await screen.findByText(

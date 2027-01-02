@@ -74,8 +74,7 @@ export interface LoyaltyCopy {
   rewardReadyTitle: string;
   rewardReadyBody: string;
   rewardExpiresAt: (date: string) => string;
-  showCode: string;
-  generatingCode: string;
+  handoverNotice: string;
   rewardLabel: string;
   earnButton: string;
   earning: string;
@@ -95,18 +94,6 @@ export interface LoyaltyCopy {
   stampAdded: string;
   rewardUnlocked: string;
   updateError: string;
-
-  redemptionTitle: string;
-  redemptionInstructions: string;
-  codeLabel: string;
-  copyCode: string;
-  copied: string;
-  copyFailed: string;
-  codeExpiresIn: (time: string) => string;
-  codeExpiredTitle: string;
-  codeExpiredBody: string;
-  newCode: string;
-  rewardValidUntil: (date: string) => string;
 }
 
 const fr: LoyaltyCopy = {
@@ -202,8 +189,8 @@ const fr: LoyaltyCopy = {
   rewardReadyTitle: 'Votre récompense est prête !',
   rewardReadyBody: 'Présentez votre carte au commerçant pour récupérer votre récompense.',
   rewardExpiresAt: (date) => `Valable jusqu'au ${date}`,
-  showCode: 'Afficher mon code',
-  generatingCode: 'Génération du code…',
+  handoverNotice:
+    'Le commerçant valide la remise depuis son espace. Votre carte repart ensuite automatiquement à 0 tampon.',
   rewardLabel: 'Votre récompense',
   earnButton: 'Ajouter un tampon',
   earning: 'Ajout en cours…',
@@ -227,19 +214,6 @@ const fr: LoyaltyCopy = {
   stampAdded: '+1 tampon ajouté !',
   rewardUnlocked: 'Bravo ! Votre récompense est débloquée !',
   updateError: 'Impossible de mettre à jour la carte. Veuillez réessayer.',
-
-  redemptionTitle: 'Votre code de récompense',
-  redemptionInstructions: 'Montrez ce code au commerçant pour récupérer votre récompense.',
-  codeLabel: 'Code à présenter',
-  copyCode: 'Copier le code',
-  copied: 'Copié !',
-  copyFailed: 'Copie impossible — sélectionnez le code manuellement.',
-  codeExpiresIn: (time) => `Code valable encore ${time}`,
-  codeExpiredTitle: 'Code expiré',
-  codeExpiredBody:
-    "Ce code n'est plus valable. Générez un nouveau code pour récupérer votre récompense.",
-  newCode: 'Générer un nouveau code',
-  rewardValidUntil: (date) => `Récompense valable jusqu'au ${date}`,
 };
 
 const en: LoyaltyCopy = {
@@ -332,8 +306,8 @@ const en: LoyaltyCopy = {
   rewardReadyTitle: 'Your reward is ready!',
   rewardReadyBody: 'Show your card to the merchant to collect your reward.',
   rewardExpiresAt: (date) => `Valid until ${date}`,
-  showCode: 'Show my code',
-  generatingCode: 'Generating code…',
+  handoverNotice:
+    'The merchant validates the handover from their dashboard. Your card then resets to 0 stamps automatically.',
   rewardLabel: 'Your reward',
   earnButton: 'Add a stamp',
   earning: 'Adding…',
@@ -357,18 +331,6 @@ const en: LoyaltyCopy = {
   stampAdded: '+1 stamp added!',
   rewardUnlocked: 'Congratulations! Your reward is unlocked!',
   updateError: 'Unable to update the card. Please try again.',
-
-  redemptionTitle: 'Your reward code',
-  redemptionInstructions: 'Show this code to the merchant to collect your reward.',
-  codeLabel: 'Code to show',
-  copyCode: 'Copy code',
-  copied: 'Copied!',
-  copyFailed: 'Copy failed — select the code manually.',
-  codeExpiresIn: (time) => `Code valid for another ${time}`,
-  codeExpiredTitle: 'Code expired',
-  codeExpiredBody: 'This code is no longer valid. Generate a new code to collect your reward.',
-  newCode: 'Generate a new code',
-  rewardValidUntil: (date) => `Reward valid until ${date}`,
 };
 
 const ar: LoyaltyCopy = {
@@ -453,8 +415,8 @@ const ar: LoyaltyCopy = {
   rewardReadyTitle: 'مكافأتك جاهزة!',
   rewardReadyBody: 'اعرض بطاقتك على التاجر لاستلام مكافأتك.',
   rewardExpiresAt: (date) => `صالحة حتى ${date}`,
-  showCode: 'إظهار الرمز',
-  generatingCode: 'جارٍ إنشاء الرمز…',
+  handoverNotice:
+    'يؤكّد التاجر التسليم من لوحته. ثم تُعاد بطاقتك تلقائيًا إلى 0 ختم.',
   rewardLabel: 'مكافأتك',
   earnButton: 'أضف ختمًا',
   earning: 'جارٍ الإضافة…',
@@ -476,18 +438,6 @@ const ar: LoyaltyCopy = {
   stampAdded: 'تمت إضافة ختم!',
   rewardUnlocked: 'رائع! لقد حصلت على مكافأتك!',
   updateError: 'تعذّر تحديث البطاقة. يرجى إعادة المحاولة.',
-
-  redemptionTitle: 'رمز مكافأتك',
-  redemptionInstructions: 'اعرض هذا الرمز على التاجر لاستلام مكافأتك.',
-  codeLabel: 'الرمز الذي يجب عرضه',
-  copyCode: 'نسخ الرمز',
-  copied: 'تم النسخ!',
-  copyFailed: 'تعذّر النسخ — حدّد الرمز وانسخه يدويًا.',
-  codeExpiresIn: (time) => `الرمز صالح لمدة ${time}`,
-  codeExpiredTitle: 'انتهت صلاحية الرمز',
-  codeExpiredBody: 'لم يعد هذا الرمز صالحًا. أنشئ رمزًا جديدًا لاستلام مكافأتك.',
-  newCode: 'إنشاء رمز جديد',
-  rewardValidUntil: (date) => `المكافأة صالحة حتى ${date}`,
 };
 
 export const LOYALTY_COPY: Record<LoyaltyLocale, LoyaltyCopy> = {

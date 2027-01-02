@@ -6,7 +6,6 @@ import {
   Gift,
   Loader2,
   Plus,
-  QrCode,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
@@ -14,7 +13,6 @@ import { TurnstileWidget } from '@/components/turnstile';
 import {
   creditLoyalty,
   fetchLoyaltyCard,
-  generateRedemption,
   isLoyaltyApiError,
 } from '../api';
 import type { LoyaltyCopy } from '../copy';
@@ -27,11 +25,9 @@ import type {
   PublicBusiness,
   PublicProgram,
   PublicQr,
-  RedemptionState,
 } from '../types';
 import { BrandMark } from './BrandMark';
 import { ConfirmDialog } from './ConfirmDialog';
-import { RedemptionPanel } from './RedemptionPanel';
 import { StampGrid } from './StampGrid';
 
 type CardScreenProps = {
@@ -100,9 +96,6 @@ export function CardScreen({
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
-  const [redemption, setRedemption] = useState<RedemptionState | null>(null);
-  const [redemptionLoading, setRedemptionLoading] = useState(false);
-  const [redemptionError, setRedemptionError] = useState<string | null>(null);
   const [confirmSwitchOpen, setConfirmSwitchOpen] = useState(false);
 
   const rewardReady = card.rewardReady || card.status === 'reward_ready';
@@ -127,11 +120,31 @@ export function CardScreen({
     onSwitchCard();
   };
 
-  const handleRedemptionExpired = useCallback(() => {
-    setRedemption((prev) =>
-      prev && !prev.expired ? { ...prev, code: '', expired: true } : prev,
-    );
-  }, []);
+  // If the customer comes back to this tab after the merchant handed over the
+  // reward, show the reset card without requiring a manual refresh.
+  useEffect(() => {
+    let cancelled = false;
+    const refreshOnReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      fetchLoyaltyCard(code, token)
+        .then((response) => {
+          if (!cancelled) onCardChange(response.card);
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          if (isLoyaltyApiError(error) && error.status === 401) {
+            onSessionInvalid();
+          }
+        });
+    };
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
+  }, [code, token, onCardChange, onSessionInvalid]);
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -140,12 +153,6 @@ export function CardScreen({
     try {
       const response = await fetchLoyaltyCard(code, token);
       onCardChange(response.card);
-      const stillRewardReady =
-        response.card.rewardReady || response.card.status === 'reward_ready';
-      if (!stillRewardReady) {
-        setRedemption(null);
-        setRedemptionError(null);
-      }
     } catch (error) {
       if (isLoyaltyApiError(error) && error.status === 401) {
         onSessionInvalid();
@@ -239,45 +246,6 @@ export function CardScreen({
         setTurnstileToken(null);
         setResetSignal((value) => value + 1);
       }
-    }
-  };
-
-  const handleShowCode = async () => {
-    if (redemptionLoading) return;
-    setRedemptionLoading(true);
-    setRedemptionError(null);
-    try {
-      const response = await generateRedemption(code, token);
-      setRedemption({
-        code: response.code,
-        codeExpiresAt: response.codeExpiresAt,
-        expiresAt: response.expiresAt,
-        expired: false,
-      });
-      if (response.card) onCardChange(response.card);
-    } catch (error) {
-      if (isLoyaltyApiError(error) && error.status === 401) {
-        onSessionInvalid();
-        return;
-      }
-      if (isLoyaltyApiError(error) && error.status === 409) {
-        setRedemptionError(describeLoyaltyError(error, t, t.noRewardReady));
-        try {
-          const fresh = await fetchLoyaltyCard(code, token);
-          onCardChange(fresh.card);
-          if (!(fresh.card.rewardReady || fresh.card.status === 'reward_ready')) {
-            setRedemption(null);
-          }
-        } catch (refreshError) {
-          if (isLoyaltyApiError(refreshError) && refreshError.status === 401) {
-            onSessionInvalid();
-          }
-        }
-      } else {
-        setRedemptionError(describeLoyaltyError(error, t, t.genericError));
-      }
-    } finally {
-      setRedemptionLoading(false);
     }
   };
 
@@ -447,45 +415,16 @@ export function CardScreen({
             )}
           </div>
 
-          {!redemption && (
-            <button
-              type="button"
-              onClick={() => void handleShowCode()}
-              disabled={redemptionLoading}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-base font-semibold shadow-md transition hover:brightness-95 active:brightness-90 disabled:cursor-not-allowed disabled:opacity-60"
-              style={{ backgroundColor: palette.primary, color: readableInk(palette.primary) }}
-            >
-              {redemptionLoading ? (
-                <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              ) : (
-                <QrCode className="h-5 w-5" aria-hidden="true" />
-              )}
-              {redemptionLoading ? t.generatingCode : t.showCode}
-            </button>
-          )}
-
-          {redemptionError && !redemption && (
-            <div
-              role="alert"
-              className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-            >
-              {redemptionError}
-            </div>
-          )}
+          <p
+            className="mt-4 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed"
+            style={{
+              borderColor: withAlpha(palette.textColor, 0.08),
+              color: palette.mutedColor,
+            }}
+          >
+            {t.handoverNotice}
+          </p>
         </div>
-      )}
-
-      {redemption && rewardReady && !archived && (
-        <RedemptionPanel
-          redemption={redemption}
-          generating={redemptionLoading}
-          error={redemptionError}
-          locale={locale}
-          t={t}
-          palette={palette}
-          onRegenerate={() => void handleShowCode()}
-          onExpired={handleRedemptionExpired}
-        />
       )}
 
       {archived && (
